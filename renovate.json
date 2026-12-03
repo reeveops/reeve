@@ -21,12 +21,6 @@
       "groupName": "go-mod non-major"
     },
     {
-      "description": "Pin GitHub Actions by SHA.",
-      "matchManagers": ["github-actions"],
-      "pinDigests": true,
-      "matchUpdateTypes": ["minor", "patch", "digest"]
-    },
-    {
       "description": "mise tools: batch updates.",
       "matchManagers": ["mise"],
       "groupName": "mise tools"
@@ -34,7 +28,8 @@
   ],
   "vulnerabilityAlerts": {
     "labels": ["security"],
-    "enabled": true
+    "enabled": true,
+    "minimumReleaseAge": "3 days"
   },
   "osvVulnerabilityAlerts": true
 }
