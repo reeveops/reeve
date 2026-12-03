@@ -6,6 +6,11 @@
     ":dependencyDashboard",
     "helpers:pinGitHubActionDigests"
   ],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "automerge": true,
+  "platformAutomerge": true,
+  "automergeType": "pr",
   "schedule": ["before 4am on Monday"],
   "labels": ["dependencies"],
   "packageRules": [
@@ -16,11 +21,10 @@
       "groupName": "go-mod non-major"
     },
     {
-      "description": "Pin GitHub Actions by SHA; auto-merge patch/minor bumps.",
+      "description": "Pin GitHub Actions by SHA.",
       "matchManagers": ["github-actions"],
       "pinDigests": true,
-      "matchUpdateTypes": ["minor", "patch", "digest"],
-      "automerge": true
+      "matchUpdateTypes": ["minor", "patch", "digest"]
     },
     {
       "description": "mise tools: batch updates.",
