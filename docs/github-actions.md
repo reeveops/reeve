@@ -177,6 +177,11 @@ jobs:
 ```
 
 Use the triggers and permissions from the GitOps caller and arrange bucket authentication.
+
+When a job sets the action's `command` input on an `issue_comment` or `pull_request_review` event, the commenter must pass the same bot guard and `allowed-associations` check as a typed comment command.
+A refused command fails the step and names the actor and association.
+Workflows that passed `command` on comment events for unlisted actors must add those associations or stop passing `command`.
+On `workflow_dispatch`, `schedule`, and `push`, `command` dispatches without an actor check.
 Keep credentialed preparation restricted to trusted events; the action's internal classifier cannot protect an earlier custom step.
 
 Let the action resolve and verify the PR head before executing workload code.
