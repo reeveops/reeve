@@ -35,6 +35,7 @@ jobs:
 ```
 
 Choose one engine input: `pulumi_version`, `terraform_version`, or `opentofu_version`.
+For OpenTofu, replace the Pulumi line with `opentofu_version: "1.13.9"`.
 The versions in these docs are explicit examples; select a version supported by your workload and pin it.
 
 Complete [bucket authentication](#bucket-authentication) before running this caller.

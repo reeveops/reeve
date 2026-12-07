@@ -367,3 +367,20 @@ func TestScaffoldPinsRealEngineVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestPinnedVersionsMatchDocs(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "github-actions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := string(data)
+	for _, engine := range []string{"pulumi", "terraform", "tofu"} {
+		input := PinnedVersionInput(engine)
+		name, version, _ := strings.Cut(input, ": ")
+		want := name + `: "` + version + `"`
+		if !strings.Contains(docs, want) {
+			t.Errorf("docs/github-actions.md has no %s; update the doc or the scaffold pin", want)
+		}
+	}
+}

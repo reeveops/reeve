@@ -81,23 +81,17 @@ type GitHubWorkflowOptions struct {
 	NeedsOIDC    bool
 }
 
-// Scaffolded engine versions. The shared workflow installs the selected CLI
-// from the version input, so a scaffolded caller MUST name a real version:
-// `latest` installs a moving engine on the PR runner, where a provider or
-// language behavior change can land unnoticed mid-review, and the version a
-// PR previewed is not the version the apply runs days later. The values
-// match the pins used by the documentation and examples (pulumi and
-// terraform) and the engine's current stable release (OpenTofu, which the
-// docs do not pin yet); bump them deliberately with releases.
+// Scaffolded engine versions, pinned so the previewed engine is the applied one.
+// TestPinnedVersionsMatchDocs keeps them equal to docs/github-actions.md.
 const (
 	PinnedPulumiVersion    = "3.262.0"
 	PinnedTerraformVersion = "1.16.2"
 	PinnedOpenTofuVersion  = "1.13.9"
 )
 
-// pinnedVersionInput names the engine-version input a scaffolded caller
-// must set for the given engine.
-func pinnedVersionInput(engine string) string {
+// PinnedVersionInput names the engine-version input a scaffolded caller
+// sets for the given engine.
+func PinnedVersionInput(engine string) string {
 	switch engine {
 	case "terraform":
 		return "terraform_version: " + PinnedTerraformVersion
@@ -123,7 +117,7 @@ func RenderGitHubWorkflow(opts GitHubWorkflowOptions) ([]byte, error) {
 		return nil, fmt.Errorf("workflow ref must be a full 40-character commit SHA")
 	}
 
-	versionInput := pinnedVersionInput(engine)
+	versionInput := PinnedVersionInput(engine)
 
 	pullRequestTypes := "opened, reopened, synchronize, ready_for_review"
 	if opts.ApplyTrigger == "merge" {
