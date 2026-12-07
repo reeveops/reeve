@@ -28,14 +28,14 @@ jobs:
     uses: reeveops/reeve/.github/workflows/reeve.yml@d31c814640689c2f2e1b0d02d2bc11a80a94faab
     with:
       mode: gitops
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"
       # For GCS bucket access, configure both repository variables:
       # gcp_workload_identity_provider: ${{ vars.REEVE_GCP_WIF_PROVIDER }}
       # gcp_service_account: ${{ vars.REEVE_GCP_SERVICE_ACCOUNT }}
 ```
 
 Choose one engine input: `pulumi_version`, `terraform_version`, or `opentofu_version`.
-For OpenTofu, replace the Pulumi line with `opentofu_version: "1.13.9"`.
+For OpenTofu, replace the Pulumi line with `opentofu_version: "1.13.11"`.
 The versions in these docs are explicit examples; select a version supported by your workload and pin it.
 
 Complete [bucket authentication](#bucket-authentication) before running this caller.
@@ -125,7 +125,7 @@ jobs:
     with:
       mode: gitops
       root: tf
-      terraform_version: "1.16.2"
+      terraform_version: "1.17.3"
 ```
 
 Paths outside a root do not select its stacks; paths inside it are mapped relative to that root.
@@ -154,7 +154,7 @@ jobs:
     uses: reeveops/reeve/.github/workflows/reeve.yml@d31c814640689c2f2e1b0d02d2bc11a80a94faab
     with:
       mode: drift
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"
       # Add the same bucket authentication used by your GitOps caller.
 ```
 
@@ -174,7 +174,7 @@ jobs:
       # Add the preparation your workload needs before this step.
       - uses: reeveops/reeve@d31c814640689c2f2e1b0d02d2bc11a80a94faab
         with:
-          pulumi-version: "3.262.0"
+          pulumi-version: "3.279.0"
 ```
 
 Use the triggers and permissions from the GitOps caller and arrange bucket authentication.

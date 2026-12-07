@@ -13,10 +13,17 @@ The documentation and examples already pin explicit versions in every sample.
 
 The scaffold writes real pinned versions as single-source-of-truth constants
 in the scaffold package (used by both the workflow renderer and `init`'s
-next-steps text): pulumi `3.262.0`, terraform `1.16.2` (matching the pins the
-docs/examples use and the reeve-test harness exercises), opentofu `1.13.9`
-(OpenTofu's current stable; the docs do not pin tofu yet - recorded for the
-next docs pass). Bumping them is a deliberate change, alongside the docs.
+next-steps text): pulumi `3.279.0`, terraform `1.17.3`, and opentofu
+`1.13.11`, the latest stable releases on 2026-12-06. The docs and examples use
+the same pins, and a test keeps the docs equal to the constants. The
+reeve-test harness still runs pulumi 3.262.0, terraform 1.16.2, and opentofu
+1.12.6 until its pins are bumped. Bumping these is a deliberate change,
+alongside the docs.
+
+Users choose their own version. The scaffold only writes a starting value
+into the generated caller; the `pulumi_version`, `terraform_version`, and
+`opentofu_version` inputs still accept any version the setup action accepts,
+including `latest`.
 
 ## Scope
 

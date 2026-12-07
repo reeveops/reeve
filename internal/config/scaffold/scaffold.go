@@ -84,9 +84,9 @@ type GitHubWorkflowOptions struct {
 // Scaffolded engine versions, pinned so the previewed engine is the applied one.
 // TestPinnedVersionsMatchDocs keeps them equal to docs/github-actions.md.
 const (
-	PinnedPulumiVersion    = "3.262.0"
-	PinnedTerraformVersion = "1.16.2"
-	PinnedOpenTofuVersion  = "1.13.9"
+	PinnedPulumiVersion    = "3.279.0"
+	PinnedTerraformVersion = "1.17.3"
+	PinnedOpenTofuVersion  = "1.13.11"
 )
 
 // PinnedVersionInput names the engine-version input a scaffolded caller
