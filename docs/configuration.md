@@ -101,7 +101,7 @@ approvals:
     approvers: ["@org/infra-reviewers"]
     codeowners: true               # honor CODEOWNERS alongside team rules
     dismiss_on_new_commit: true
-    # allow_unpinned_comment_approvals: unset = bare "/reeve approve" counts on private repos only; false requires the SHA
+    approval_binding: standard     # standard | sha | strict_sha; see docs/pull-requests.md#approval-binding
   stacks:
     "*/prod":
       required_approvals: 2

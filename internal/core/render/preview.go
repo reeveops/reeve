@@ -65,6 +65,11 @@ type PreviewInput struct {
 	// Style is comments.style. It selects the marker the body opens with, so
 	// the rendered comment and the upsert target cannot disagree.
 	Style string
+	// ApproveCommand is the pr_comment approve phrase (e.g. "/reeve approve")
+	// when comment approvals are enabled. The comment then shows the full
+	// commit SHA with a ready-to-paste approve command, which counts under
+	// every approval_binding.
+	ApproveCommand string
 }
 
 // StackView values for the comment table.
@@ -222,6 +227,21 @@ func writeHeader(b *strings.Builder, in PreviewInput) {
 		durBit = fmt.Sprintf(" · ⏱ %ds", in.DurationSec)
 	}
 	fmt.Fprintf(b, "**%d %s changed**%s\n\n", n, noun, durBit)
+	writePlannedCommit(b, in)
+}
+
+// writePlannedCommit names the full commit this plan is for, so an approver
+// can approve exactly this plan. The header's short SHA is for display only
+// and never counts as an approval.
+func writePlannedCommit(b *strings.Builder, in PreviewInput) {
+	if in.CommitSHA == "" {
+		return
+	}
+	if in.ApproveCommand != "" {
+		fmt.Fprintf(b, "Planned commit `%s` · approve this plan with `%s %s`\n\n", in.CommitSHA, in.ApproveCommand, in.CommitSHA)
+		return
+	}
+	fmt.Fprintf(b, "Planned commit `%s`\n\n", in.CommitSHA)
 }
 
 func writeTable(b *strings.Builder, in PreviewInput, opts renderOpts) {

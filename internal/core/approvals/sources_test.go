@@ -108,37 +108,63 @@ func TestEvaluate_DismissOnNewCommitAppliesToComments(t *testing.T) {
 	}
 }
 
-// An unpinned comment approval (a bare `/reeve approve` with no SHA) cannot be
-// tied to the commit it approved. With allow_unpinned_comment_approvals false
-// (the Rules zero value; the config layer defaults it to true), dismiss_on_new_commit
-// dismisses it. With dismiss_on_new_commit off, it always counts.
-func TestEvaluate_UnpinnedCommentApprovalDismissedOnNewCommit(t *testing.T) {
-	pr := PR{Number: 1, HeadSHA: "sha2", Author: "author", RepoPrivate: true}
-	appr := []Approval{{Source: SourcePRComment, Approver: "reviewer", CommitSHA: "sha2", SubmittedAt: time.Now(), Pinned: false}}
+// TestEvaluateApprovalBinding covers every approval_binding against the three
+// approval shapes that matter after a new commit: a plain `/reeve approve`, a
+// pinned approval on an older commit whose PR changes match HEAD (a base
+// merge), and one whose changes differ.
+func TestEvaluateApprovalBinding(t *testing.T) {
+	t.Parallel()
+	const head = "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+	const merged = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm" // approved, then base merged in
+	const edited = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" // approved, then the PR changed
+	plain := Approval{Source: SourcePRComment, Approver: "reviewer", SubmittedAt: time.Now()}
+	sameChanges := Approval{Source: SourcePRReview, Approver: "reviewer", CommitSHA: merged, Pinned: true, SubmittedAt: time.Now()}
+	changed := Approval{Source: SourcePRComment, Approver: "reviewer", CommitSHA: edited, Pinned: true, SubmittedAt: time.Now()}
 
-	dismiss := Rules{RequiredApprovals: 1, DismissOnNewCommit: true}
-	res := Evaluate(dismiss, appr, pr, nil, pr.Author, time.Now())
-	if res.Satisfied {
-		t.Fatalf("unpinned comment approval must be dismissed when allow_unpinned_comment_approvals is false; trace=%v", res.Trace)
+	tests := []struct {
+		name     string
+		binding  ApprovalBinding
+		private  bool
+		approval Approval
+		want     bool
+		trace    string
+	}{
+		{"standard counts a plain approve", BindingStandard, false, plain, true, ""},
+		{"standard keeps an approval across a base merge", BindingStandard, true, sameChanges, true, "kept reviewer"},
+		{"standard dismisses an approval when the PR changed", BindingStandard, true, changed, false, "with different PR changes"},
+		{"sha refuses a plain approve", BindingSHA, true, plain, false, "this rule sets approval_binding: sha"},
+		{"sha keeps an approval across a base merge", BindingSHA, true, sameChanges, true, "kept reviewer"},
+		{"sha dismisses an approval when the PR changed", BindingSHA, true, changed, false, "with different PR changes"},
+		{"strict_sha refuses a plain approve", BindingStrictSHA, true, plain, false, "this rule sets approval_binding: strict_sha"},
+		{"strict_sha dismisses an approval across a base merge", BindingStrictSHA, true, sameChanges, false, "approval_binding: strict_sha requires approval of HEAD"},
+		{"default on a private repo is standard", BindingDefault, true, plain, true, ""},
+		{"default on a public repo is sha", BindingDefault, false, plain, false, "public repositories default to approval_binding: sha"},
+		{"default on a public repo keeps a base merge", BindingDefault, false, sameChanges, true, "kept reviewer"},
 	}
-	if !traceContains(res.Trace, "allow_unpinned_comment_approvals: false") {
-		t.Fatalf("the lockdown trace must name the setting that requires a SHA; trace=%v", res.Trace)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pr := PR{Number: 1, HeadSHA: head, Author: "author", RepoPrivate: tt.private, SameChanges: map[string]bool{merged: true}}
+			rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: tt.binding, Approvers: []string{"reviewer"}}
+			res := Evaluate(rules, []Approval{tt.approval}, pr, nil, pr.Author, time.Now())
+			if res.Satisfied != tt.want {
+				t.Fatalf("satisfied = %v, want %v; trace=%v", res.Satisfied, tt.want, res.Trace)
+			}
+			if tt.trace != "" && !traceContains(res.Trace, tt.trace) {
+				t.Fatalf("trace missing %q: %v", tt.trace, res.Trace)
+			}
+		})
 	}
+}
 
-	keep := Rules{RequiredApprovals: 1, DismissOnNewCommit: false}
-	if res := Evaluate(keep, appr, pr, nil, pr.Author, time.Now()); !res.Satisfied {
-		t.Fatalf("unpinned comment approval should count when dismiss_on_new_commit is off; trace=%v", res.Trace)
-	}
-
-	// Opt-in: allow_unpinned_comment_approvals lets a bare approve count even
-	// under dismiss_on_new_commit.
-	optIn := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, AllowUnpinnedComments: true}
-	if res := Evaluate(optIn, appr, pr, nil, pr.Author, time.Now()); !res.Satisfied {
-		t.Fatalf("allow_unpinned_comment_approvals must let a bare approve count under dismiss_on_new_commit; trace=%v", res.Trace)
-	}
-	// The opt-in must not resurrect a PINNED-but-stale approval.
-	stale := []Approval{{Source: SourcePRComment, Approver: "reviewer", CommitSHA: "old-sha", SubmittedAt: time.Now(), Pinned: true}}
-	if res := Evaluate(optIn, stale, pr, nil, pr.Author, time.Now()); res.Satisfied {
-		t.Fatalf("allow_unpinned must not count a pinned approval on a stale commit; trace=%v", res.Trace)
+// With dismiss_on_new_commit off, approval_binding does not apply: every
+// approval counts whatever commit it names.
+func TestEvaluateBindingIgnoredWithoutDismissal(t *testing.T) {
+	t.Parallel()
+	pr := PR{Number: 1, HeadSHA: "head", Author: "author", RepoPrivate: true}
+	plain := []Approval{{Source: SourcePRComment, Approver: "reviewer", SubmittedAt: time.Now()}}
+	rules := Rules{RequiredApprovals: 1, Binding: BindingStrictSHA}
+	if res := Evaluate(rules, plain, pr, nil, pr.Author, time.Now()); !res.Satisfied {
+		t.Fatalf("a plain approve must count when dismiss_on_new_commit is off; trace=%v", res.Trace)
 	}
 }

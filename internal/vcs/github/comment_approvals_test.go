@@ -53,10 +53,10 @@ func TestCommentApprovals_AuthorizedNonBotCounts(t *testing.T) {
 	if out[0].Approver != "reviewer" || out[0].Source != approvals.SourcePRComment {
 		t.Fatalf("unexpected approval: %+v", out[0])
 	}
-	// A bare `/reeve approve` is unpinned: it carries no commit binding, so
+	// A plain `/reeve approve` is unpinned: it carries no commit binding, so
 	// dismiss_on_new_commit (evaluated downstream) can invalidate it.
 	if out[0].Pinned {
-		t.Fatalf("bare /reeve approve must be unpinned, got Pinned=true (%+v)", out[0])
+		t.Fatalf("plain /reeve approve must be unpinned, got Pinned=true (%+v)", out[0])
 	}
 }
 

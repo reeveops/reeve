@@ -31,65 +31,38 @@ func TestApprovalsDismissOnNewCommitDefault(t *testing.T) {
 	}
 }
 
-func TestApprovalsAllowUnpinnedCommentsDefault(t *testing.T) {
+func TestApprovalBindingResolvesPerStack(t *testing.T) {
 	t.Parallel()
-	yes, no := true, false
-	tests := []struct {
-		name string
-		set  *bool
-		want bool
-	}{
-		{"unset counts a bare approve", nil, true},
-		{"explicit false requires a SHA", &no, false},
-		{"explicit true", &yes, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			s := &schemas.Shared{}
-			s.Approvals.Default.AllowUnpinnedCommentApprovals = tt.set
-			if got := toApprovalsConfig(s).Default.AllowUnpinnedComments; got != tt.want {
-				t.Fatalf("allow_unpinned_comment_approvals = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-// A stack can lock comment approvals to a named SHA while the default stays
-// on the bare-approve path.
-func TestApprovalsAllowUnpinnedCommentsStackLockdown(t *testing.T) {
-	t.Parallel()
-	no := false
 	s := &schemas.Shared{}
+	s.Approvals.Default.ApprovalBinding = "sha"
 	s.Approvals.Stacks = map[string]schemas.ApprovalRuleYAML{
-		"*/prod": {AllowUnpinnedCommentApprovals: &no},
+		"*/prod": {ApprovalBinding: "strict_sha"},
 	}
 	cfg := toApprovalsConfig(s)
-	if !approvals.Resolve(cfg, "api/dev").AllowUnpinnedComments {
-		t.Fatal("api/dev should accept a bare /reeve approve by default")
+	if got := approvals.Resolve(cfg, "api/dev").Binding; got != approvals.BindingSHA {
+		t.Fatalf("api/dev binding = %q, want sha", got)
 	}
-	if approvals.Resolve(cfg, "api/prod").AllowUnpinnedComments {
-		t.Fatal("api/prod sets allow_unpinned_comment_approvals: false and must require a SHA")
+	if got := approvals.Resolve(cfg, "api/prod").Binding; got != approvals.BindingStrictSHA {
+		t.Fatalf("api/prod binding = %q, want strict_sha", got)
 	}
 }
 
-// A bare approve runs through config extraction, rule resolution and the gate
-// after a later push. HEAD has moved past the commit the reviewer saw; the
-// comment carries no SHA, so only the policy decides whether it counts.
-func TestBareCommentApprovalAfterNewCommit(t *testing.T) {
+// A plain approve runs through config extraction, rule resolution and the
+// gate after a later push. HEAD has moved past the commit the reviewer saw;
+// the comment carries no SHA, so only the binding decides whether it counts.
+func TestPlainCommentApprovalAfterNewCommit(t *testing.T) {
 	t.Parallel()
-	yes, no := true, false
 	tests := []struct {
 		name    string
-		set     *bool
+		binding string
 		private bool
 		want    bool
 		trace   string
 	}{
-		{"private repo, default", nil, true, true, ""},
-		{"private repo, locked down", &no, true, false, "this rule sets allow_unpinned_comment_approvals: false"},
-		{"public repo, default", nil, false, false, "on a public repository a bare approve counts only when allow_unpinned_comment_approvals: true is set explicitly"},
-		{"public repo, explicit true", &yes, false, true, ""},
+		{"private repo, default", "", true, true, ""},
+		{"private repo, sha", "sha", true, false, "this rule sets approval_binding: sha"},
+		{"public repo, default", "", false, false, "public repositories default to approval_binding: sha"},
+		{"public repo, explicit standard", "standard", false, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,11 +70,11 @@ func TestBareCommentApprovalAfterNewCommit(t *testing.T) {
 			s := &schemas.Shared{}
 			s.Approvals.Default.RequiredApprovals = ptrInt(1)
 			s.Approvals.Default.Approvers = []string{"bob"} // public repos ignore unlisted approvers
-			s.Approvals.Default.AllowUnpinnedCommentApprovals = tt.set
+			s.Approvals.Default.ApprovalBinding = tt.binding
 			rules := approvals.Resolve(toApprovalsConfig(s), "api/prod")
 			pr := approvals.PR{Number: 7, HeadSHA: "pushed-after-approval", Author: "alice", RepoPrivate: tt.private}
-			bare := []approvals.Approval{{Source: approvals.SourcePRComment, Approver: "bob", SubmittedAt: time.Now()}}
-			res := approvals.Evaluate(rules, bare, pr, nil, pr.Author, time.Now())
+			plain := []approvals.Approval{{Source: approvals.SourcePRComment, Approver: "bob", SubmittedAt: time.Now()}}
+			res := approvals.Evaluate(rules, plain, pr, nil, pr.Author, time.Now())
 			if res.Satisfied != tt.want {
 				t.Fatalf("satisfied = %v, want %v; trace=%v", res.Satisfied, tt.want, res.Trace)
 			}

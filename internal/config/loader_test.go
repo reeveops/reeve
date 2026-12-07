@@ -464,3 +464,32 @@ break_glass:
 		t.Fatalf("strict loader must reject unknown break_glass key, got %v", err)
 	}
 }
+
+func TestApprovalBindingValidation(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		value string
+		ok    bool
+	}{{"standard", true}, {"sha", true}, {"strict_sha", true}, {"strict", false}} {
+		root := writeReeve(t, map[string]string{
+			"shared.yaml": `version: 1
+config_type: shared
+bucket: {type: filesystem, name: x}
+approvals:
+  stacks:
+    "*/prod":
+      approval_binding: ` + tt.value + "\n",
+			"pulumi.yaml": minimalPulumi(),
+		})
+		cfg, err := Load(root)
+		if err == nil {
+			err = cfg.Validate()
+		}
+		if tt.ok && err != nil {
+			t.Fatalf("%s must load: %v", tt.value, err)
+		}
+		if !tt.ok && (err == nil || !strings.Contains(err.Error(), "approval_binding")) {
+			t.Fatalf("%s must be rejected naming approval_binding, got %v", tt.value, err)
+		}
+	}
+}

@@ -147,7 +147,7 @@ func TestEvaluateCommentApprovalShortSHAIgnored(t *testing.T) {
 	if res.Satisfied {
 		t.Fatal("a stale 40-char approval must not satisfy the gate")
 	}
-	if !traceContains(res.Trace, "dismissed bob (approval on bbbbbbb, HEAD is aaaaaaa)") {
+	if !traceContains(res.Trace, "dismissed bob (approval on bbbbbbb, HEAD is aaaaaaa with different PR changes)") {
 		t.Fatalf("trace must dismiss a stale 40-char approval with both SHAs: %v", res.Trace)
 	}
 }

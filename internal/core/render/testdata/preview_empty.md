@@ -3,5 +3,7 @@
 
 **0 stacks changed**
 
+Planned commit `0000000`
+
 _No stacks affected by this change._
 

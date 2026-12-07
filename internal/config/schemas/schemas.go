@@ -85,14 +85,15 @@ type ApprovalRuleYAML struct {
 	RequireAllGroups   *bool    `yaml:"require_all_groups,omitempty"`
 	DismissOnNewCommit *bool    `yaml:"dismiss_on_new_commit,omitempty"`
 	Freshness          string   `yaml:"freshness,omitempty"` // e.g. "24h"
-	// AllowUnpinnedCommentApprovals controls whether a bare `/reeve approve`
-	// (a pr_comment approval that names no SHA) counts when
-	// dismiss_on_new_commit is on. Unset: a bare approve counts on a private
-	// repository and survives new commits, because reeve cannot tell which
-	// commit it approved; a public repository needs an explicit true. Set false
-	// to require `/reeve approve <full-sha>`, which is dismissed like a stale
-	// review once a new commit lands.
-	AllowUnpinnedCommentApprovals *bool `yaml:"allow_unpinned_comment_approvals,omitempty"`
+	// ApprovalBinding is `standard`, `sha` or `strict_sha` and only matters
+	// while dismiss_on_new_commit is on.
+	//   - standard: a plain `/reeve approve` counts; approvals survive a new
+	//     commit that leaves the PR's changes identical (a base merge).
+	//   - sha: approvals must name the commit (`/reeve approve <full-sha>`
+	//     or a review) and survive a base merge the same way.
+	//   - strict_sha: approvals must name HEAD; any new commit dismisses them.
+	// Unset is standard on a private repository and sha on a public one.
+	ApprovalBinding string `yaml:"approval_binding,omitempty"`
 }
 
 type PreconditionsYAML struct {

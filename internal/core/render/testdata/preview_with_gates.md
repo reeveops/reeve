@@ -3,6 +3,8 @@
 
 **1 stack changed**
 
+Planned commit `1234567890abcdef1234567890abcdef12345678` · approve this plan with `/reeve approve 1234567890abcdef1234567890abcdef12345678`
+
 | Stack | Env | ➕ Add | 🔄 Change | ➖ Delete | 🔁 Replace | Status |
 |---|---|---|---|---|---|---|
 | api/prod | prod | 1 | 0 | 0 | 0 | ✅ planned |
