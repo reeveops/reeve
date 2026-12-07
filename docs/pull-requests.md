@@ -185,6 +185,9 @@ only when every condition holds:
   unauthorized commenter's `/reeve approve` never counts.
 - The commenter is not a bot and is **not the PR author** (the same non-author
   rule reviews follow — an author never self-approves).
+- The comment is **unedited**. The trace for an edited approval says
+  "the comment was edited after posting" and names the command to post again.
+  Post a new comment instead of editing the old one.
 
 **Commit binding under `dismiss_on_new_commit` (default on).** A PR review
 carries an authoritative commit id from GitHub, but a comment does not — and the

@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	gh "github.com/google/go-github/v66/github"
@@ -79,13 +80,14 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 		// moves updated_at when a comment is edited; there is no API field
 		// distinguishing body edits from other metadata edits, and the safe
 		// direction is to refuse: over-refusing an editable re-post is cheap,
-		// trusting an edited approval is not.
+		// trusting an edited approval is not. Timestamps have one-second
+		// resolution, so an edit inside the creation second is not detected.
 		if !cm.GetUpdatedAt().IsZero() && !cm.GetUpdatedAt().Time.Equal(cm.GetCreatedAt().Time) {
 			ap := approvals.Approval{
 				Source:   approvals.SourcePRComment,
 				Approver: login,
-				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting. Post a new `%s %s` comment.",
-					login, approvals.DefaultCommentCommand, headSHA),
+				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting. Post a new `%s %s %s` comment.",
+					login, prefixes[0], verb, headSHA),
 			}
 			if i, ok := idx[login]; ok {
 				out[i] = ap // the latest state of the comment supersedes
@@ -174,10 +176,17 @@ func parseCommentTrigger(cfg vcs.CommentApprovalConfig) (prefixes []string, verb
 		// by default made every mention-style command notify a stranger.
 		set["/reeve"] = struct{}{}
 	}
-	for p := range set {
-		prefixes = append(prefixes, p)
+	// The command's own prefix comes first: it is the one users are told to post.
+	if len(fields) >= 1 {
+		prefixes = append(prefixes, fields[0])
+		delete(set, fields[0])
 	}
-	return prefixes, verb
+	rest := make([]string, 0, len(set))
+	for p := range set {
+		rest = append(rest, p)
+	}
+	sort.Strings(rest)
+	return append(prefixes, rest...), verb
 }
 
 // parseApproveCommand reports whether the first line of a comment body is a

@@ -535,3 +535,14 @@ func TestEvaluateRefusalsNameFullSHAAndConfiguredCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateNotedApprovalNeverSatisfiesCodeowners(t *testing.T) {
+	t.Parallel()
+	pr := PR{Number: 7, HeadSHA: "sha1", RepoPrivate: true}
+	co := map[string][]string{"internal/core/render": {"frontend-team"}}
+	noted := Approval{Source: SourcePRComment, Approver: "frontend-team", CommitSHA: "sha1", Pinned: true, Note: "edited"}
+	res := Evaluate(Rules{Codeowners: true}, []Approval{noted}, pr, co, "dave", evalNow)
+	if res.Satisfied {
+		t.Fatalf("an approval carrying a Note must not satisfy CODEOWNERS: %+v", res)
+	}
+}

@@ -1,8 +1,8 @@
 package github
 
 import (
-	"strings"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -368,5 +368,26 @@ func TestParseCommentTrigger_CustomCommand(t *testing.T) {
 	}
 	if !got["!bot"] || !got["/reeve"] {
 		t.Fatalf("prefixes should union command's first token and CommandPrefixes, got %v", prefixes)
+	}
+}
+
+func TestCommentApprovals_EditedNoteUsesConfiguredCommand(t *testing.T) {
+	t.Parallel()
+	cfg := vcs.CommentApprovalConfig{
+		Command:             "/ops ship",
+		CommandPrefixes:     []string{"/reeve", "@acme-bot"},
+		AllowedAssociations: []string{"MEMBER"},
+	}
+	prefixes, verb := parseCommentTrigger(cfg)
+	if prefixes[0] != "/ops" {
+		t.Fatalf("configured command prefix must come first, got %v", prefixes)
+	}
+	comments := []*gh.IssueComment{
+		editedIssueComment("reviewer", "MEMBER", "/ops ship "+headSHA, "User", time.Unix(2000, 0), time.Unix(2600, 0)),
+	}
+	out := commentApprovals(comments, prefixes, verb, normalizeAssociations(cfg.AllowedAssociations), headSHA)
+	want := "Post a new `/ops ship " + headSHA + "` comment."
+	if len(out) != 1 || !strings.Contains(out[0].Note, want) {
+		t.Fatalf("note must name the configured command %q, got %+v", want, out)
 	}
 }
