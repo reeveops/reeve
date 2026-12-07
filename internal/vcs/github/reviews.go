@@ -290,7 +290,7 @@ func (c *Client) ChecksGreen(ctx context.Context, sha string, opts vcs.ChecksGre
 	// reeve is the ONLY check).
 	if len(qualifying) == 0 && len(statuses) == 0 && !opts.AllowZeroChecks {
 		logger.Debug("zero qualifying checks observed", "sha", sha, "raw", len(checkRuns))
-		return false, []string{fmt.Sprintf("Required checks: no qualifying check runs found on %s. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks if this repo has no other checks.", sha)}, nil
+		return false, []string{fmt.Sprintf("Required checks: no qualifying check runs found on %s. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks in shared.yaml if this repo has no other checks.", sha)}, nil
 	}
 	for _, r := range qualifying {
 		name, status, conclusion, url := r.GetName(), r.GetStatus(), r.GetConclusion(), r.GetDetailsURL()

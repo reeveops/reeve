@@ -92,7 +92,7 @@ func TestChecksGreenEmptyPendingStatusPasses(t *testing.T) {
 	if green {
 		t.Fatal("zero checks must not be green by default")
 	}
-	const refusal = "Required checks: no qualifying check runs found on abc1234. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks if this repo has no other checks."
+	const refusal = "Required checks: no qualifying check runs found on abc1234. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks in shared.yaml if this repo has no other checks."
 	if len(failing) != 1 || failing[0] != refusal {
 		t.Fatalf("zero-checks denial must carry the full refusal with the SHA and the opt-out key:\nwant: %s\ngot:  %v", refusal, failing)
 	}
@@ -267,7 +267,7 @@ func TestChecksGreenSelfRunOnlyIsZeroEvidence(t *testing.T) {
 	if green {
 		t.Fatal("a self-run-only repository must not read as green")
 	}
-	const refusal = "Required checks: no qualifying check runs found on abc1234. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks if this repo has no other checks."
+	const refusal = "Required checks: no qualifying check runs found on abc1234. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks in shared.yaml if this repo has no other checks."
 	if len(failing) != 1 || failing[0] != refusal {
 		t.Fatalf("refusal must name zero qualifying checks and the opt-out:\nwant: %s\ngot:  %v", refusal, failing)
 	}

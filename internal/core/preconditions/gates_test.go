@@ -363,7 +363,7 @@ func TestChecksFailuresSurfaceInGateReason(t *testing.T) {
 	cfg := Config{RequireChecksPassing: true}
 	in := Inputs{
 		ChecksGreen:        false,
-		ChecksFailures:     []string{"Required checks: no check runs found on abc1234. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks if this repo has no other checks."},
+		ChecksFailures:     []string{"Required checks: no check runs found on abc1234. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks in shared.yaml if this repo has no other checks."},
 		PreviewSucceeded:   true,
 		ApprovalsSatisfied: true,
 		LockAcquirable:     true,
