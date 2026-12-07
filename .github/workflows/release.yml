@@ -130,7 +130,7 @@ jobs:
           distribution: goreleaser
           # Pinned: release-tool behavior must not change without a
           # repository change. Matches the mise.toml toolchain release-check
-          # runs locally.
+          # runs locally. Bump both together.
           version: v2.20.1
           args: release --clean
         env:
