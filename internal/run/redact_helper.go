@@ -29,10 +29,9 @@ func policyRender(results []policy.Result) string {
 // command that resolves credentials or registers secret values calls this at
 // entry, so a registered value can never reach a log line; a run without it
 // would log on the pattern-rule floor only.
-func InstallInvocationRedactor(shared *schemas.Shared) *redact.Redactor {
+func InstallInvocationRedactor(shared *schemas.Shared) (*redact.Redactor, func()) {
 	r := BuildRedactor(shared)
-	log.SetRedactor(r)
-	return r
+	return r, log.InstallRedactor(r)
 }
 
 // RegisterCredentialValues registers resolved credential values with the

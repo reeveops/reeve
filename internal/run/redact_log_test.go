@@ -85,7 +85,6 @@ func captureSlog(t *testing.T) *[]string {
 	t.Helper()
 	var lines []string
 	revelog.Install(&capturingLogWriter{lines: &lines}, slog.LevelInfo, revelog.FormatText)
-	t.Cleanup(func() { revelog.SetRedactor(nil) })
 	return &lines
 }
 

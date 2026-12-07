@@ -24,7 +24,6 @@ import (
 	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/core/summary"
 	"github.com/reeveops/reeve/internal/iac"
-	"github.com/reeveops/reeve/internal/log"
 	"github.com/reeveops/reeve/internal/notify"
 	"github.com/reeveops/reeve/internal/observability/annotations"
 	reeveotel "github.com/reeveops/reeve/internal/observability/otel"
@@ -167,8 +166,8 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	// it), the PR comment, the timeline, and the audit entry. Secrets
 	// registered per stack below accumulate on this instance, so a secret
 	// learned for stack A masks everywhere.
-	redactor := InstallInvocationRedactor(in.Shared)
-	defer log.SetRedactor(nil)
+	redactor, releaseRedactor := InstallInvocationRedactor(in.Shared)
+	defer releaseRedactor()
 
 	// Break-glass fail-fast: a missing justification never starts a run.
 	if in.BreakGlass != nil && strings.TrimSpace(in.BreakGlass.Justification) == "" {

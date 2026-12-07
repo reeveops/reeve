@@ -20,7 +20,6 @@ import (
 	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/core/summary"
 	"github.com/reeveops/reeve/internal/iac"
-	"github.com/reeveops/reeve/internal/log"
 	"github.com/reeveops/reeve/internal/notify"
 	reeveotel "github.com/reeveops/reeve/internal/observability/otel"
 	"github.com/reeveops/reeve/internal/vcs"
@@ -144,8 +143,8 @@ func Preview(ctx context.Context, in PreviewInput) (*PreviewOutput, error) {
 
 	// The invocation redactor covers the log sink for the whole command:
 	// registered credential values mask from the moment they resolve.
-	redactor := InstallInvocationRedactor(in.Shared)
-	defer log.SetRedactor(nil)
+	redactor, releaseRedactor := InstallInvocationRedactor(in.Shared)
+	defer releaseRedactor()
 
 	// A local run keyed to a real PR would write PR-scoped artifacts (the
 	// preview manifest) that apply's preview-freshness gate trusts - letting

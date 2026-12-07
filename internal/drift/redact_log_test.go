@@ -49,7 +49,6 @@ func TestDriftRunLogsMaskedRegisteredSecret(t *testing.T) {
 	plain := "plain-drift-value"
 	var lines []string
 	revelog.Install(&capturingLogWriter{lines: &lines}, slog.LevelInfo, revelog.FormatText)
-	t.Cleanup(func() { revelog.SetRedactor(nil) })
 
 	eng := &logSecretDriftEngine{scriptEngine: scriptEngine{results: []scriptResult{}}}
 	eng.secret, eng.plain = secret, plain

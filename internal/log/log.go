@@ -11,7 +11,7 @@
 //   - Error:  unrecoverable failures that abort the run. Almost always paired
 //     with returning the error up the stack.
 //
-// No package-level mutable state is exported - callers use slog.Default().
+// The redactor set is package state behind InstallRedactor; callers log via slog.Default().
 package log
 
 import (
@@ -21,39 +21,54 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"sync/atomic"
+	"sync"
 
 	"github.com/reeveops/reeve/internal/core/redact"
 )
 
-// invocationRedactor is the process-scoped redaction registry every log
-// record passes through. Install() seeds it with the credential-rule floor
-// (a logger with no redactor installed must not be reachable); a run
-// replaces it with its invocation-scoped redactor (registered auth env
-// values + the same rules) and clears it when done.
-var invocationRedactor atomic.Pointer[redact.Redactor]
+// Active invocation redactors. Every log record passes through the
+// credential-rule floor and then every installed redactor, so two runs in one
+// process (parallel tests, concurrent drift stacks) never unmask each other.
+var (
+	redactorsMu sync.Mutex
+	redactors   []*redact.Redactor
+	ruleFloor   = redact.NewDefault()
+)
 
-// SetRedactor installs the redactor applied to every log record from this
-// process. A run calls it once after registering values that are secret in
-// that run; nil restores the credential-rule floor (never a bare
-// passthrough), so tests and non-running callers keep sensible masking.
-func SetRedactor(r *redact.Redactor) {
+// InstallRedactor adds r to the redactors every log record passes through
+// and returns a func that removes exactly this install. A nil r is a no-op.
+func InstallRedactor(r *redact.Redactor) (release func()) {
 	if r == nil {
-		invocationRedactor.Store(redact.NewDefault())
-		return
+		return func() {}
 	}
-	invocationRedactor.Store(r)
+	redactorsMu.Lock()
+	redactors = append(redactors, r)
+	redactorsMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			redactorsMu.Lock()
+			defer redactorsMu.Unlock()
+			for i, cur := range redactors {
+				if cur == r {
+					redactors = append(redactors[:i:i], redactors[i+1:]...)
+					return
+				}
+			}
+		})
+	}
 }
 
-// currentRedactor returns the redactor every record passes through. Install
-// guarantees this is never nil.
-func currentRedactor() *redact.Redactor {
-	if r := invocationRedactor.Load(); r != nil {
-		return r
+// redactText masks s with the rule floor and every installed redactor.
+func redactText(s string) string {
+	s = ruleFloor.Redact(s)
+	redactorsMu.Lock()
+	active := redactors
+	redactorsMu.Unlock()
+	for _, r := range active {
+		s = r.Redact(s)
 	}
-	d := redact.NewDefault()
-	invocationRedactor.Store(d)
-	return d
+	return s
 }
 
 // redactValue applies the redactor to a value the sink is about to emit.
@@ -62,10 +77,9 @@ func currentRedactor() *redact.Redactor {
 // non-string kind whose text rendering is not already clean is replaced by
 // its redacted string form - a masked log line beats a leaking typed value.
 func redactValue(a slog.Attr) slog.Attr {
-	red := currentRedactor()
 	switch a.Value.Kind() {
 	case slog.KindString:
-		return slog.String(a.Key, red.Redact(a.Value.String()))
+		return slog.String(a.Key, redactText(a.Value.String()))
 	case slog.KindGroup:
 		group := a.Value.Group()
 		out := make([]slog.Attr, 0, len(group))
@@ -79,7 +93,7 @@ func redactValue(a slog.Attr) slog.Attr {
 		// in its original shape (numbers, durations, bools); anything the
 		// redactor touched becomes its redacted string.
 		text := valueText(a.Value)
-		if masked := red.Redact(text); masked != text {
+		if masked := redactText(text); masked != text {
 			return slog.String(a.Key, masked)
 		}
 		return a
@@ -109,9 +123,8 @@ func valueText(v slog.Value) string {
 // redactRecord copies r with the message and all attribute values passed
 // through the current redactor.
 func redactRecord(r slog.Record) slog.Record {
-	red := currentRedactor()
 	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
-	out.Message = red.Redact(r.Message)
+	out.Message = redactText(r.Message)
 	r.Attrs(func(a slog.Attr) bool {
 		out.AddAttrs(redactValue(a))
 		return true
@@ -172,11 +185,8 @@ func ParseFormat(name string) Format {
 // red "Error:" - routing normal logs to stdout stops debug traces from looking
 // like failures. When w is non-nil (tests), everything goes to w.
 func Install(w io.Writer, level slog.Level, format Format) *slog.Logger {
-	// A logger with no redactor installed must not be reachable: every
-	// command bootstraps its logging here, and this seeds the credential-rule
-	// floor before any record can be emitted. A run upgrades it via
-	// SetRedactor with its invocation-scoped redactor.
-	currentRedactor()
+	// Every record passes the credential-rule floor; a run adds its own
+	// redactor with InstallRedactor.
 	opts := &slog.HandlerOptions{Level: level}
 	var h slog.Handler
 	if w != nil {

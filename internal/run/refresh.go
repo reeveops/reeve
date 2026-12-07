@@ -16,7 +16,6 @@ import (
 	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/core/summary"
 	"github.com/reeveops/reeve/internal/iac"
-	"github.com/reeveops/reeve/internal/log"
 	"github.com/reeveops/reeve/internal/vcs"
 )
 
@@ -98,8 +97,8 @@ type RefreshOutput struct {
 func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 	// The invocation redactor covers the log sink for the whole command:
 	// registered credential values mask from the moment they resolve.
-	redactor := InstallInvocationRedactor(in.Shared)
-	defer log.SetRedactor(nil)
+	redactor, releaseRedactor := InstallInvocationRedactor(in.Shared)
+	defer releaseRedactor()
 	start := time.Now()
 	runID := runIdentity("refresh", in.RunNumber, in.RunAttempt, in.CommitSHA)
 

@@ -86,8 +86,7 @@ func TestSinkRedactsRegisteredSecret(t *testing.T) {
 			logger := Install(&buf, slog.LevelInfo, c.format)
 			r := redact.New()
 			r.AddSecret("s3cr3t-value-42")
-			SetRedactor(r)
-			t.Cleanup(func() { SetRedactor(nil) })
+			t.Cleanup(InstallRedactor(r))
 
 			logger.Warn("engine output contained s3cr3t-value-42 in the body",
 				"err", "manifest write failed near s3cr3t-value-42")
@@ -110,7 +109,6 @@ func TestSinkRedactsRegisteredSecret(t *testing.T) {
 func TestSinkWithoutRedactorUsesRuleFloor(t *testing.T) {
 	var buf bytes.Buffer
 	logger := Install(&buf, slog.LevelInfo, FormatText)
-	SetRedactor(nil)
 	logger.Info("plain message", "k", "plain-value with nothing to hide",
 		"cred", "ghp_"+strings.Repeat("A", 36))
 	out := buf.String()
@@ -145,8 +143,7 @@ func TestSinkRedactsEveryAttributeKind(t *testing.T) {
 		t.Run(c.name+"/error", func(t *testing.T) {
 			var buf bytes.Buffer
 			logger := Install(&buf, slog.LevelInfo, c.format)
-			SetRedactor(funcWithSecrets(secret))
-			t.Cleanup(func() { SetRedactor(nil) })
+			t.Cleanup(InstallRedactor(funcWithSecrets(secret)))
 			logger.Warn("manifest persistence failed", "err", secretError)
 			out := buf.String()
 			if strings.Contains(out, secret) {
@@ -162,8 +159,7 @@ func TestSinkRedactsEveryAttributeKind(t *testing.T) {
 		t.Run(c.name+"/stringer", func(t *testing.T) {
 			var buf bytes.Buffer
 			logger := Install(&buf, slog.LevelInfo, c.format)
-			SetRedactor(funcWithSecrets(secret))
-			t.Cleanup(func() { SetRedactor(nil) })
+			t.Cleanup(InstallRedactor(funcWithSecrets(secret)))
 			logger.Warn("stack render failed", "stack", stringer)
 			out := buf.String()
 			if strings.Contains(out, secret) {
@@ -176,8 +172,7 @@ func TestSinkRedactsEveryAttributeKind(t *testing.T) {
 		t.Run(c.name+"/logvaluer", func(t *testing.T) {
 			var buf bytes.Buffer
 			logger := Install(&buf, slog.LevelInfo, c.format)
-			SetRedactor(funcWithSecrets(secret))
-			t.Cleanup(func() { SetRedactor(nil) })
+			t.Cleanup(InstallRedactor(funcWithSecrets(secret)))
 			logger.Warn("state fetch failed", "value", slog.AnyValue(resolver))
 			out := buf.String()
 			if strings.Contains(out, secret) {
@@ -207,8 +202,7 @@ func TestSinkRedactsPersistentAttrsAtEmitTime(t *testing.T) {
 			var buf bytes.Buffer
 			logger := Install(&buf, slog.LevelInfo, c.format)
 			r := redact.NewDefault()
-			SetRedactor(r)
-			t.Cleanup(func() { SetRedactor(nil) })
+			t.Cleanup(InstallRedactor(r))
 
 			const secret = "persistent-secret-42"
 			persistent := logger.WithGroup("request").With("credential", secret)
@@ -242,4 +236,25 @@ type logValuerWithSecret struct{ secret string }
 
 func (s *logValuerWithSecret) LogValue() slog.Value {
 	return slog.StringValue("resolved-cred " + s.secret)
+}
+
+// TestConcurrentInstallsKeepEachOthersSecrets: two runs in one process each
+// install a redactor. When one releases, the other's secret stays masked.
+func TestConcurrentInstallsKeepEachOthersSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	logger := Install(&buf, slog.LevelInfo, FormatText)
+	releaseA := InstallRedactor(funcWithSecrets("run-a-secret-value"))
+	releaseB := InstallRedactor(funcWithSecrets("run-b-secret-value"))
+	t.Cleanup(releaseB)
+
+	releaseA()
+	releaseA() // a second release must not remove B
+	logger.Info("after A finished", "a", "run-a-secret-value", "b", "run-b-secret-value")
+	out := buf.String()
+	if strings.Contains(out, "run-b-secret-value") {
+		t.Fatalf("B's secret leaked after A released: %s", out)
+	}
+	if !strings.Contains(out, "run-a-secret-value") {
+		t.Fatalf("A's redactor must be gone after release: %s", out)
+	}
 }

@@ -170,8 +170,7 @@ func Run(ctx context.Context, opts Options) (*RunOutput, error) {
 	// resolve. The caller-built redactor (its rules include the shared
 	// config) is the same instance.
 	if opts.Redactor != nil {
-		invlog.SetRedactor(opts.Redactor)
-		defer invlog.SetRedactor(nil)
+		defer invlog.InstallRedactor(opts.Redactor)()
 	}
 	now := time.Now
 	if opts.Now != nil {

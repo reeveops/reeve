@@ -23,7 +23,7 @@ violates the stated invariant: no output path bypasses `internal/core/redact`.
 
 ## Scope
 
-- `internal/log`: redacting sink wrapper + `SetRedactor`.
+- `internal/log`: redacting sink wrapper + `InstallRedactor`, which adds a run's redactor and returns a release func.
 - `internal/run/apply.go`: one invocation redactor; the manifest-error and
   justification sinks.
 
@@ -38,11 +38,10 @@ violates the stated invariant: no output path bypasses `internal/core/redact`.
 redactor (the old handler only handled `KindString`, so an error attribute
 leaked raw). Non-string values whose rendering survives redaction keep their
 original shape; anything touched becomes its redacted string form. The
-credential-rule floor now lives in `core/redact` and `log.Install` seeds it at
-process start: every command (preview, refresh, drift, and every other
-command) boots its logging through `Install`, and a logger with no redactor
-installed is not reachable. `SetRedactor(nil)` restores the rule floor, never
-a bare passthrough. The apply persistence error is a typed wrapper whose
+credential-rule floor now lives in `core/redact` and every log record passes
+through it. Each run adds its own redactor with `InstallRedactor` and releases
+only that install on exit, so concurrent runs in one process never unmask each
+other's secrets. The apply persistence error is a typed wrapper whose
 printed text is redacted while `errors.Is/errors.As` keep working against the
 cause.
 
