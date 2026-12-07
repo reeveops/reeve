@@ -33,12 +33,34 @@ jobs:
   # token, never touches id-token signing) on a red check.
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
+      # Refuse a non-master dispatch before spending a full check run.
+      - name: Refuse non-master dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master' }}
+        env:
+          STARTED_FROM: ${{ github.ref }}
+        run: |
+          echo "::error::workflow_dispatch releases require the master ref; this run started on ${STARTED_FROM}. Push a v*.*.* tag instead."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # A version tag releases only a commit that is already on master.
+      - name: Refuse a tag outside master
+        if: ${{ github.event_name == 'push' }}
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::tag ${TAG} points at ${GITHUB_SHA}, which is not on master. Tag a commit from master."
+            exit 1
+          fi
 
       # mise run check: fmt + vet + lint + vulnerability + security scan +
       # race tests, against the same pinned toolchain versions the local
