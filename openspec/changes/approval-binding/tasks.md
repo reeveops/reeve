@@ -5,7 +5,7 @@
 - [x] 3. Fingerprint each commit's PR changes from GitHub's compare API; return no fingerprint at 300 files or more.
 - [x] 4. Keep pinned approvals on older commits whose fingerprint matches HEAD under `standard` and `sha`; dismiss on any error or mismatch.
 - [x] 5. Trace text names the binding, or the public-repository default, and the command to post.
-- [x] 6. Show the full planned commit SHA and `/reeve approve <full-sha>` in preview comments.
+- [x] 6. Show `/reeve approve <full-sha>` for the planned commit in a code block in preview comments.
 - [x] 7. `reeve migrate-config` rewrites the old key; the loader rejects it with a pointer.
 - [x] 8. Tests: binding matrix, per-stack resolution, plain approve through config/Resolve/Evaluate, fingerprint, gate-input carry-over, migration, validation, golden comments.
 - [x] 9. Update `docs/pull-requests.md` and `docs/configuration.md`.

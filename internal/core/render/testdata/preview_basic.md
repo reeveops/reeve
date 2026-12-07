@@ -3,8 +3,6 @@
 
 **3 stacks changed** · ⏱ 42s
 
-Planned commit `abc1234deadbeef`
-
 | Stack | Env | ➕ Add | 🔄 Change | ➖ Delete | 🔁 Replace | Status |
 |---|---|---|---|---|---|---|
 | api/prod | prod | 2 | 1 | 0 | 0 | 🔒 blocked by #482 |

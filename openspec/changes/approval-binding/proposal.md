@@ -30,9 +30,9 @@ show only a 7-character SHA, which never counts.
   previous path and blob SHA of every changed file). An API error or a
   comparison of 300 files or more cannot prove the match, so the approval is
   dismissed.
-- Each preview comment shows the full planned commit SHA. When comment
-  approvals are enabled it also shows `/reeve approve <full-sha>`, which counts
-  under every binding.
+- When comment approvals are enabled, each preview comment shows
+  `/reeve approve <full-sha>` for the planned commit in a code block, so
+  GitHub's copy button pastes it. It counts under every binding.
 - `reeve migrate-config` rewrites the old key: `true` becomes `standard` and
   `false` becomes `strict_sha`, which matches what `false` did. The loader
   rejects the old key with a pointer at the command.
