@@ -46,7 +46,7 @@ A green Actions job alone does not prove infrastructure was deployed.
 | `/reeve refresh --dry-run` | Preview state reconciliation without writing state. |
 | `/reeve refresh [--all]` | Reconcile state with live resources; `--all` selects all declared stacks. |
 | `/reeve explain [project/stack]` | Report approval rules, locks, and current gates without invoking an engine. |
-| `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. |
+| `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. `<sha>` must be the full 40-character HEAD SHA. |
 | `/reeve unlock [project/stack] [--force]` | Remove this PR's lock/queue entries; force is needed for its active holder. |
 | `/reeve help` | Show available commands. |
 | `/reeve breakglass "reason" apply` | Request a configured [emergency override](break-glass.md). |
@@ -193,8 +193,8 @@ fact, because git committer timestamps are settable by whoever pushes (a commit
 can be backdated to appear older than an approval). So a comment approval is
 bound to a commit **only when the commenter names it**:
 
-- `/reeve approve <sha>` — pins the approval to `<sha>` (a 7+ character prefix of
-  the commit). If `<sha>` is the current HEAD the approval counts; once a new
+- `/reeve approve <sha>` — pins the approval to `<sha>`, the full 40-character
+  commit SHA. A short prefix never counts. If `<sha>` is the current HEAD the approval counts; once a new
   commit lands it no longer matches HEAD and is dismissed, exactly like a stale
   review. Re-approve the new HEAD to satisfy the gate again.
 - Bare `/reeve approve` (no SHA) — is **unpinned**. When `dismiss_on_new_commit`
@@ -202,8 +202,12 @@ bound to a commit **only when the commenter names it**:
   trace explains why and suggests re-approving with the SHA). When
   `dismiss_on_new_commit` is `false`, a bare `/reeve approve` counts.
 
-reeve posts the current HEAD short-SHA in its PR comments, so approvers can copy
-`/reeve approve <sha>` directly.
+When a comment approval does not count, the `/reeve explain` trace prints the exact
+command to post, with the full HEAD SHA. The short SHA in reeve's comment headers is
+for display and does not count as an approval.
+
+Upgrading: comment approvals that named a short prefix no longer count. Approvers
+re-post `/reeve approve <full-sha>` once.
 
 **Opting out — `allow_unpinned_comment_approvals`.** If your team trusts its
 allowed approvers and prefers the convenience of a bare `/reeve approve`, set

@@ -134,7 +134,7 @@ func TestEvaluateCommentApprovalShortSHAIgnored(t *testing.T) {
 	if res.Satisfied {
 		t.Fatal("a 7-char prefix approval must not satisfy the gate")
 	}
-	want := fmt.Sprintf("Approval by @bob ignored: `%s` is not the full 40-character SHA of HEAD `%s`. Re-approve with `/reeve approve %s`.", head[:7], head, head)
+	want := fmt.Sprintf("Approval by @bob ignored: `%s` is not the full SHA of HEAD `%s`. Re-approve with `/reeve approve %s`.", head[:7], head, head)
 	if !traceContains(res.Trace, want) {
 		t.Fatalf("trace must carry the exact refusal with the failing value and next step:\n want: %s\n trace: %v", want, res.Trace)
 	}
@@ -456,4 +456,50 @@ func traceContains(trace []string, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestEvaluateRefusalsNameFullSHAAndConfiguredCommand(t *testing.T) {
+	t.Parallel()
+	head := "cccccccccccccccccccccccccccccccccccccccc"
+	pr := PR{Number: 7, HeadSHA: head, Author: "alice"}
+	cfg := Config{
+		Default: Rules{RequiredApprovals: 1, DismissOnNewCommit: true},
+		Sources: []SourceConfig{{Type: SourcePRComment, Enabled: true, Command: "/ops approve"}},
+	}
+	rules := Resolve(cfg, "api/prod")
+
+	tests := []struct {
+		name     string
+		approval Approval
+		want     string
+	}{
+		{
+			name:     "unpinned",
+			approval: Approval{Source: SourcePRComment, Approver: "bob", SubmittedAt: evalNow},
+			want:     "e.g. `/ops approve " + head + "`",
+		},
+		{
+			name:     "short prefix",
+			approval: Approval{Source: SourcePRComment, Approver: "bob", CommitSHA: head[:7], Pinned: true, SubmittedAt: evalNow},
+			want:     "Re-approve with `/ops approve " + head + "`.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res := Evaluate(rules, []Approval{tt.approval}, pr, nil, pr.Author, evalNow)
+			if res.Satisfied {
+				t.Fatal("approval must not satisfy the gate")
+			}
+			found := false
+			for _, line := range res.Trace {
+				if strings.Contains(line, tt.want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("trace missing %q: %v", tt.want, res.Trace)
+			}
+		})
+	}
 }

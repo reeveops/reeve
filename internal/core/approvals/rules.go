@@ -65,6 +65,9 @@ type Rules struct {
 	// pinned) or when DismissOnNewCommit is off.
 	AllowUnpinnedComments bool
 	Freshness             time.Duration // 0 = no freshness requirement
+	// CommentCommand is the pr_comment trigger phrase that traces tell users to
+	// re-post. Resolve fills it from Config.CommentCommand.
+	CommentCommand string
 	// AllowUnlistedApprovalsOnPublic opts a public repository into counting
 	// approvals from reviewers who are not on an approvers list and not a
 	// CODEOWNER. It is a repo-wide policy (rides on the default rule) and is
@@ -106,6 +109,13 @@ type StackRule struct {
 // Resolve merges the default rule with any stack-pattern rules matching
 // ref ("project/stack"). More specific overrides take precedence for
 // numeric fields; approver lists union.
+func (r Rules) commentCommand() string {
+	if r.CommentCommand != "" {
+		return r.CommentCommand
+	}
+	return DefaultCommentCommand
+}
+
 func Resolve(cfg Config, ref string) Rules {
 	out := cfg.Default
 	// Apply matching patterns in order; later (more specific) wins for
@@ -142,6 +152,7 @@ func Resolve(cfg Config, ref string) Rules {
 			out.Approvers = unionStrings(out.Approvers, r.Rules.Approvers)
 		}
 	}
+	out.CommentCommand = cfg.CommentCommand()
 	return out
 }
 
@@ -180,12 +191,12 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 				// a reviewed commit. Dismiss it unless the operator opted into
 				// accepting bare approvals as approve-and-stick.
 				if !rules.AllowUnpinnedComments {
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; re-approve naming the SHA, e.g. `approve %s`, or set approvals.allow_unpinned_comment_approvals)", a.Approver, short(pr.HeadSHA)))
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; re-approve naming the full SHA, e.g. `%s %s`, or set approvals.allow_unpinned_comment_approvals)", a.Approver, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {
 				// A pr_comment approval bound to anything but the full
-				// 40-character HEAD SHA does not count: the commenter named a
+				// HEAD SHA does not count: the commenter named a
 				// short prefix, a typo, or an old commit. Prefixes of the
 				// current HEAD used to rebind to HEAD silently, which let a
 				// pre-planted 7-character prefix approve a future commit
@@ -193,7 +204,7 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 				// can be ground). State what was refused, the failing value,
 				// and the next step instead of a bare "dismissed".
 				if a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA) {
-					res.Trace = append(res.Trace, fmt.Sprintf("Approval by @%s ignored: `%s` is not the full 40-character SHA of HEAD `%s`. Re-approve with `/reeve approve %s`.", a.Approver, a.CommitSHA, pr.HeadSHA, pr.HeadSHA))
+					res.Trace = append(res.Trace, fmt.Sprintf("Approval by @%s ignored: `%s` is not the full SHA of HEAD `%s`. Re-approve with `%s %s`.", a.Approver, a.CommitSHA, pr.HeadSHA, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 				res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval on %s, HEAD is %s)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
