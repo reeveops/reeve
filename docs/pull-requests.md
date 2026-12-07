@@ -189,47 +189,37 @@ only when every condition holds:
   "the comment was edited after posting" and names the command to post again.
   Post a new comment instead of editing the old one.
 
-**Commit binding under `dismiss_on_new_commit` (default on).** A PR review
-carries an authoritative commit id from GitHub, but a comment does not — and the
-SHA that was HEAD when a comment was posted *cannot* be reconstructed after the
-fact, because git committer timestamps are settable by whoever pushes (a commit
-can be backdated to appear older than an approval). So a comment approval is
-bound to a commit **only when the commenter names it**:
+**Bare or SHA-pinned approvals.** By default a bare `/reeve approve` counts.
+Teams that want each approval tied to the reviewed commit can require the SHA.
 
-- `/reeve approve <sha>` — pins the approval to `<sha>`, the full 40-character
-  commit SHA. A short prefix never counts. If `<sha>` is the current HEAD the approval counts; once a new
-  commit lands it no longer matches HEAD and is dismissed, exactly like a stale
-  review. Re-approve the new HEAD to satisfy the gate again.
-- Bare `/reeve approve` (no SHA) — is **unpinned**. When `dismiss_on_new_commit`
-  is on (the default) an unpinned comment approval is **dismissed** (the rule
-  trace explains why and suggests re-approving with the SHA). When
-  `dismiss_on_new_commit` is `false`, a bare `/reeve approve` counts.
+| Comment | Default | `allow_unpinned_comment_approvals: false` |
+| --- | --- | --- |
+| `/reeve approve` | Counts, and stays valid after new commits | Does not count. The trace prints the command to post. |
+| `/reeve approve <full-sha>` | Counts while `<sha>` is HEAD | Counts while `<sha>` is HEAD |
+| `/reeve approve <short-sha>` | Does not count | Does not count |
 
-When a comment approval does not count, the `/reeve explain` trace prints the exact
-command to post, with the full HEAD SHA. The short SHA in reeve's comment headers is
-for display and does not count as an approval.
+A bare approve stays valid after new commits because a comment carries no commit
+id. reeve cannot work out which commit was HEAD when the comment was posted:
+git committer timestamps are set by whoever pushes, so a commit can be
+backdated to look older than the approval. A PR review does carry GitHub's
+commit id, so `dismiss_on_new_commit` (default on) still dismisses stale reviews
+and stale `/reeve approve <sha>` comments either way.
 
-Upgrading: comment approvals that named a short prefix no longer count. Approvers
-re-post `/reeve approve <full-sha>` once.
-
-**Opting out — `allow_unpinned_comment_approvals`.** If your team trusts its
-allowed approvers and prefers the convenience of a bare `/reeve approve`, set
-`allow_unpinned_comment_approvals: true`. Unpinned comment approvals then count
-even under `dismiss_on_new_commit` (approve-and-stick: the approval survives new
-commits). It defaults to `false` (the secure behavior above), rides on any
-approval rule so it can be scoped per pattern (e.g. loosen it on `*/dev` while
-leaving `*/prod` strict), and has no effect on `pr_review` approvals — those are
-always pinned to GitHub's authoritative commit id, and a pinned-but-stale
-approval is still dismissed.
+To require a SHA, set `allow_unpinned_comment_approvals: false`. It rides on any
+approval rule, so you can lock down only some stacks:
 
 ```yaml
 approvals:
-  default:
-    allow_unpinned_comment_approvals: false   # secure default
   stacks:
-    "*/dev":
-      allow_unpinned_comment_approvals: true  # bare /reeve approve is fine on dev
+    "*/prod":
+      allow_unpinned_comment_approvals: false  # prod approvals must name the SHA
 ```
+
+When a stack requires a SHA, the `/reeve explain` trace for a bare approve prints
+the exact command to post, with the full HEAD SHA. The short SHA in reeve's
+comment headers is for display and never counts as an approval. When
+`dismiss_on_new_commit` is `false`, every comment approval counts regardless of
+this setting.
 
 > Posting `/reeve approve` also refreshes the approved-state notification
 > (Slack "ready to apply"), mirroring the `pull_request_review` path. The

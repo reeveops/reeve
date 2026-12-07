@@ -120,6 +120,13 @@ func toApprovalsConfig(s *schemas.Shared) approvals.Config {
 	if s.Approvals.Default.DismissOnNewCommit == nil {
 		cfg.Default.DismissOnNewCommit = true
 	}
+	// A bare `/reeve approve` counts unless the operator locks comment
+	// approvals to a named SHA with allow_unpinned_comment_approvals: false.
+	// Pinned approvals (`/reeve approve <sha>`, PR reviews) still follow
+	// dismiss_on_new_commit either way.
+	if s.Approvals.Default.AllowUnpinnedCommentApprovals == nil {
+		cfg.Default.AllowUnpinnedComments = true
+	}
 	// Repo-wide policy: rides on the default rule and is not overridable
 	// per stack. Off by default (safe on public repos).
 	cfg.Default.AllowUnlistedApprovalsOnPublic = s.Approvals.AllowUnlistedApprovalsOnPublic
