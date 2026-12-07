@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/reeveops/reeve/internal/blob"
 	"github.com/reeveops/reeve/internal/blob/blobtest"
@@ -720,5 +721,49 @@ func TestLockNamespaceIsReserved(t *testing.T) {
 		if isInternalKey(k) {
 			t.Fatalf("internal namespace leaked into List: %q", k)
 		}
+	}
+}
+
+func TestGetSharesShardLockAndHonorsContext(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "runs/a.json"
+	if _, err := s.Put(t.Context(), key, strings.NewReader("body")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	// A held reader must not block another reader of the same shard.
+	reader, err := acquireShardReadLock(t.Context(), root, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	rc, _, err := s.Get(ctx, key)
+	cancel()
+	if err != nil {
+		t.Fatalf("Get blocked behind another reader: %v", err)
+	}
+	_ = rc.Close()
+	reader.release()
+
+	// A held writer blocks Get only until its context ends.
+	writer, err := acquireShardLock(root, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.release()
+	ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := s.Get(ctx, key); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Get behind a writer: err = %v, want context.DeadlineExceeded", err)
 	}
 }
