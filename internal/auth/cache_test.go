@@ -17,7 +17,7 @@ type cacheProvider struct {
 	acquires      atomic.Int32
 	cleanups      atomic.Int32
 	expiresAt     time.Time
-	secretEnvKeys []string
+	publicEnvKeys []string
 	started       chan struct{}
 	release       chan struct{}
 	err           error
@@ -45,7 +45,7 @@ func (p *cacheProvider) Acquire(ctx context.Context) (*Credential, error) {
 	}
 	return &Credential{
 		Env:           map[string]string{"TOKEN": p.name, "GENERATION": strconv.Itoa(int(acquisition))},
-		SecretEnvKeys: p.secretEnvKeys,
+		PublicEnvKeys: p.publicEnvKeys,
 		Kind:          "test",
 		Source:        p.name,
 		ExpiresAt:     p.expiresAt,
@@ -97,37 +97,25 @@ func TestCredentialCacheReusesAndClones(t *testing.T) {
 	}
 }
 
-func TestCredentialCachePreservesSecretEnvKeys(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		keys []string
-	}{
-		{name: "unclassified remains nil", keys: nil},
-		{name: "explicit empty remains non-nil", keys: []string{}},
-		{name: "classified keys survive", keys: []string{"TOKEN"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			provider := &cacheProvider{name: "shared", secretEnvKeys: tc.keys}
-			cache := cacheWithProvider(t, provider)
-			t.Cleanup(func() { _ = cache.Close() })
-			_, creds, err := cache.AcquireAll(t.Context(), []string{"shared"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(creds[0].SecretEnvKeys, tc.keys) {
-				t.Fatalf("SecretEnvKeys = %#v, want %#v", creds[0].SecretEnvKeys, tc.keys)
-			}
-			if len(tc.keys) > 0 {
-				creds[0].SecretEnvKeys[0] = "MUTATED"
-				_, second, err := cache.AcquireAll(t.Context(), []string{"shared"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(second[0].SecretEnvKeys, tc.keys) {
-					t.Fatalf("cached classification was mutated through a clone: %#v", second[0].SecretEnvKeys)
-				}
-			}
-		})
+func TestCredentialCacheClonesPublicEnvKeys(t *testing.T) {
+	keys := []string{"AWS_REGION"}
+	provider := &cacheProvider{name: "shared", publicEnvKeys: keys}
+	cache := cacheWithProvider(t, provider)
+	t.Cleanup(func() { _ = cache.Close() })
+	_, creds, err := cache.AcquireAll(t.Context(), []string{"shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(creds[0].PublicEnvKeys, keys) {
+		t.Fatalf("PublicEnvKeys = %#v, want %#v", creds[0].PublicEnvKeys, keys)
+	}
+	creds[0].PublicEnvKeys[0] = "MUTATED"
+	_, second, err := cache.AcquireAll(t.Context(), []string{"shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(second[0].PublicEnvKeys, keys) {
+		t.Fatalf("cached classification was mutated through a clone: %#v", second[0].PublicEnvKeys)
 	}
 }
 

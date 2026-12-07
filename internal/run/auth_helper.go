@@ -52,12 +52,9 @@ func ResolveAuthEnvWith(ctx context.Context, cfg *schemas.Auth, acquirer Credent
 }
 
 // resolveAuthEnv resolves the stack's providers and returns the merged env
-// var map plus the values to register as secrets for redaction. Secret
-// registration is NARROW: a credential that classifies
-// (Credential.SecretEnvKeys) registers only its named values, so region and
-// path values stay readable in engine output; a credential that does not
-// classify fails closed and registers every value (over-redact, never
-// under-redact).
+// var map plus the values to register as secrets for redaction. Values a
+// provider lists in Credential.PublicEnvKeys stay readable; every other value
+// registers (over-redact, never under-redact).
 func resolveAuthEnv(ctx context.Context, cfg *schemas.Auth, acquirer credentialAcquirer, stackRef string, mode auth.Mode, local LocalAuth) (map[string]string, map[string]struct{}, CleanupFunc, error) {
 	noop := func() {}
 	if cfg == nil || acquirer == nil {
@@ -94,26 +91,20 @@ func resolveAuthEnv(ctx context.Context, cfg *schemas.Auth, acquirer credentialA
 	return env, authSecretValues(creds), credentialCleanup(creds), nil
 }
 
-// authSecretValues resolves the values that must be registered as secrets
-// for the redaction registry. Secrets are opt-out per credential through
-// Credential.SecretEnvKeys; nil keeps the fail-closed default: every value
-// is a secret.
+// authSecretValues returns every credential env value not listed in that
+// credential's PublicEnvKeys. An unlisted key is always a secret.
 func authSecretValues(creds []*auth.Credential) map[string]struct{} {
 	out := map[string]struct{}{}
 	for _, c := range creds {
 		if c == nil {
 			continue
 		}
-		if c.SecretEnvKeys == nil {
-			for _, v := range c.Env {
-				if v != "" {
-					out[v] = struct{}{}
-				}
-			}
-			continue
+		public := make(map[string]bool, len(c.PublicEnvKeys))
+		for _, k := range c.PublicEnvKeys {
+			public[k] = true
 		}
-		for _, k := range c.SecretEnvKeys {
-			if v, ok := c.Env[k]; ok && v != "" {
+		for k, v := range c.Env {
+			if v != "" && !public[k] {
 				out[v] = struct{}{}
 			}
 		}

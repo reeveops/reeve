@@ -102,7 +102,7 @@ func (p *Provider) Acquire(ctx context.Context) (*auth.Credential, error) {
 		Env: env,
 		// The three STS values are credentials; region values are
 		// operator-meaningful and stay readable in engine output.
-		SecretEnvKeys: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"},
+		PublicEnvKeys: []string{"AWS_REGION", "AWS_DEFAULT_REGION"},
 		Kind:          "aws-sts",
 		Source:        p.name,
 		ExpiresAt:     aws.ToTime(out.Credentials.Expiration),

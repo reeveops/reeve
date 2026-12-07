@@ -33,7 +33,7 @@ func (p *AWSProfile) Acquire(ctx context.Context) (*auth.Credential, error) {
 	}
 	// A profile name and region values are not credentials: nothing here
 	// is registered for redaction.
-	return &auth.Credential{Env: env, SecretEnvKeys: []string{}, Kind: "aws-profile", Source: p.ProviderName}, nil
+	return &auth.Credential{Env: env, PublicEnvKeys: awsProfileKeys, Kind: "aws-profile", Source: p.ProviderName}, nil
 }
 
 // AWSSSO is a thin wrapper that asks the AWS SDK to use the SSO login
@@ -58,7 +58,7 @@ func (p *AWSSSO) Acquire(ctx context.Context) (*auth.Credential, error) {
 	}
 	// A profile name and region values are not credentials: nothing here
 	// is registered for redaction.
-	return &auth.Credential{Env: env, SecretEnvKeys: []string{}, Kind: "aws-sso", Source: p.ProviderName}, nil
+	return &auth.Credential{Env: env, PublicEnvKeys: awsProfileKeys, Kind: "aws-sso", Source: p.ProviderName}, nil
 }
 
 // GcloudADC expects application-default credentials are already set up.
@@ -84,7 +84,7 @@ func (p *GcloudADC) Acquire(ctx context.Context) (*auth.Credential, error) {
 		Env: map[string]string{
 			"GOOGLE_APPLICATION_CREDENTIALS": adc,
 		},
-		SecretEnvKeys: []string{},
+		PublicEnvKeys: []string{"GOOGLE_APPLICATION_CREDENTIALS"},
 		Kind:          "gcloud-adc", Source: p.ProviderName,
 	}, nil
 }
@@ -119,8 +119,8 @@ func (p *EnvPassthrough) Acquire(ctx context.Context) (*auth.Credential, error) 
 		}
 		env[engineKey] = v
 	}
-	// Every passthrough value is a credential by declaration - the nil
-	// SecretEnvKeys default registers all of them for redaction.
+	// Every passthrough value is a credential by declaration: no
+	// PublicEnvKeys, so all of them register for redaction.
 	return &auth.Credential{Env: env, Kind: "env-passthrough", Source: p.ProviderName}, nil
 }
 
@@ -131,3 +131,6 @@ var (
 	_ auth.Provider = (*GcloudADC)(nil)
 	_ auth.Provider = (*EnvPassthrough)(nil)
 )
+
+// awsProfileKeys are the env vars a local AWS profile sets. None is a credential.
+var awsProfileKeys = []string{"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION"}

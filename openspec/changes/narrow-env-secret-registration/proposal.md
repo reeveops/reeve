@@ -10,19 +10,18 @@ protected anything.
 
 ## What
 
-`Credential` gains `SecretEnvKeys`: the env variables whose values ARE
-credentials. Providers classify explicitly:
+`Credential` gains `PublicEnvKeys`: the env variables whose values are NOT
+secret. Every other value is registered, so the default stays fail-closed and
+a key a provider adds later is masked until someone lists it.
 
-- classified subsets: awsoidc (the three STS values), gcpwif (the two access
-  tokens), azurefed (the two access tokens), githubapp (the token), and the
-  empty set for profile/ADC providers (profile names, region values, and
-  credential file PATHS are not secret values).
-- unclassified (fail closed, every value registered): the secret-manager
-  providers and `env_passthrough` - their values are credentials by
-  construction.
+- public lists: awsoidc and the AWS profile/SSO providers (region and
+  profile names), gcpwif and gcloud ADC (the credentials-file path), and
+  azurefed (tenant, client, and subscription IDs).
+- no list (every value registered): githubapp, the secret-manager
+  providers, and `env_passthrough`.
 
 The redaction registration in preview, apply, refresh, state login, and drift
-mask only provider-marked values. Stop-and-report condition checked: every
+mask every value except the listed public keys. Stop-and-report condition checked: every
 provider can classify.
 
 ## Scope

@@ -17,7 +17,7 @@ type countingDriftProvider struct {
 	acquires      atomic.Int32
 	cleanups      atomic.Int32
 	env           map[string]string
-	secretEnvKeys []string
+	publicEnvKeys []string
 }
 
 func (*countingDriftProvider) Name() string { return "shared" }
@@ -29,7 +29,7 @@ func (p *countingDriftProvider) Acquire(context.Context) (*auth.Credential, erro
 		env = map[string]string{"DRIFT_TOKEN": "short-lived"}
 	}
 	return &auth.Credential{
-		Env: env, SecretEnvKeys: p.secretEnvKeys, Kind: "test", Source: "shared",
+		Env: env, PublicEnvKeys: p.publicEnvKeys, Kind: "test", Source: "shared",
 		Cleanup: func() error { p.cleanups.Add(1); return nil },
 	}, nil
 }
@@ -93,7 +93,7 @@ func TestDriftStateLoginUsesNarrowSecretSet(t *testing.T) {
 	const region = "us-east-1"
 	provider := &countingDriftProvider{
 		env:           map[string]string{"DRIFT_TOKEN": token, "AWS_REGION": region},
-		secretEnvKeys: []string{"DRIFT_TOKEN"},
+		publicEnvKeys: []string{"AWS_REGION"},
 	}
 	registry := auth.NewRegistry()
 	if err := registry.Register(provider); err != nil {

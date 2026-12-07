@@ -75,10 +75,9 @@ func (p *Provider) Acquire(ctx context.Context) (*auth.Credential, error) {
 		Env: map[string]string{
 			"GITHUB_TOKEN": out.Token,
 		},
-		SecretEnvKeys: []string{"GITHUB_TOKEN"},
-		Kind:          "github-app",
-		Source:        p.name,
-		ExpiresAt:     out.ExpiresAt,
+		Kind:      "github-app",
+		Source:    p.name,
+		ExpiresAt: out.ExpiresAt,
 	}, nil
 }
 

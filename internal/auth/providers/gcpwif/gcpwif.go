@@ -85,7 +85,7 @@ func (p *Provider) Acquire(ctx context.Context) (*auth.Credential, error) {
 		},
 		// The tokens are credentials; the credentials-file PATH is not a
 		// secret value.
-		SecretEnvKeys: []string{"CLOUDSDK_AUTH_ACCESS_TOKEN", "GOOGLE_OAUTH_ACCESS_TOKEN"},
+		PublicEnvKeys: []string{"GOOGLE_APPLICATION_CREDENTIALS"},
 		Kind:          "gcp-sa",
 		Source:        p.name,
 		ExpiresAt:     expiresAt,

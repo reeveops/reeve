@@ -12,7 +12,7 @@ import (
 type fakeProvider struct {
 	name, typ     string
 	env           map[string]string
-	secretEnvKeys []string
+	publicEnvKeys []string
 	err           error
 	cleanup       func() error
 	acquired      *bool
@@ -27,7 +27,7 @@ func (p *fakeProvider) Acquire(context.Context) (*auth.Credential, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
-	return &auth.Credential{Env: p.env, Kind: p.typ, Source: p.name, Cleanup: p.cleanup, SecretEnvKeys: p.secretEnvKeys}, nil
+	return &auth.Credential{Env: p.env, Kind: p.typ, Source: p.name, Cleanup: p.cleanup, PublicEnvKeys: p.publicEnvKeys}, nil
 }
 
 func TestResolveStateAuthEnv(t *testing.T) {
@@ -57,10 +57,8 @@ func TestResolveStateAuthEnv(t *testing.T) {
 }
 
 // TestResolveAuthEnvNarrowsSecretRegistration pins the classification
-// contract: a credential that declares SecretEnvKeys opts its non-secret
-// keys OUT (region and path values are operator-meaningful and must stay
-// readable in output); a credential that does not classify fails closed -
-// every value stays a secret (over-redact, never under-redact).
+// contract: keys listed in PublicEnvKeys stay readable (region, path);
+// every other value registers as a secret (over-redact, never under-redact).
 func TestResolveAuthEnvNarrowsSecretRegistration(t *testing.T) {
 	reg := auth.NewRegistry()
 	if err := reg.Register(&fakeProvider{
@@ -69,7 +67,7 @@ func TestResolveAuthEnvNarrowsSecretRegistration(t *testing.T) {
 			"AWS_REGION":        "us-east-1",
 			"AWS_SESSION_TOKEN": "aws-session-token-value",
 		},
-		secretEnvKeys: []string{"AWS_SESSION_TOKEN"},
+		publicEnvKeys: []string{"AWS_REGION"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +77,7 @@ func TestResolveAuthEnvNarrowsSecretRegistration(t *testing.T) {
 			"GOOGLE_APPLICATION_CREDENTIALS": "/home/run/.reeve/creds.json",
 			"CLOUDSDK_AUTH_ACCESS_TOKEN":     "gcp-access-token-value",
 		},
-		secretEnvKeys: []string{"CLOUDSDK_AUTH_ACCESS_TOKEN"},
+		publicEnvKeys: []string{"GOOGLE_APPLICATION_CREDENTIALS"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,11 +118,8 @@ func TestResolveAuthEnvNarrowsSecretRegistration(t *testing.T) {
 	}
 }
 
-// TestSecretValuesClassification is the table over the resolver rule itself:
-// nil keys = all values are secrets (fail closed for unclassified
-// providers like secret managers and env passthrough); an explicit set
-// registers exactly those values; an explicitly EMPTY set registers
-// nothing (AWS_PROFILE and friends carry names, not credentials).
+// TestSecretValuesClassification: every value registers unless its key is in
+// PublicEnvKeys, so a key a provider adds later is masked by default.
 func TestSecretValuesClassification(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -133,31 +128,31 @@ func TestSecretValuesClassification(t *testing.T) {
 		wantLen     int
 	}{
 		{
-			"nil keys registers everything",
+			"no public keys registers everything",
 			&auth.Credential{Env: map[string]string{"A": "va", "B": "vb"}},
 			[]string{"va", "vb"}, 2,
 		},
 		{
-			"explicit keys registers only those",
+			"public keys stay readable",
 			&auth.Credential{
 				Env:           map[string]string{"TOKEN": "vt", "REGION": "vr"},
-				SecretEnvKeys: []string{"TOKEN"},
+				PublicEnvKeys: []string{"REGION"},
 			},
 			[]string{"vt"}, 1,
 		},
 		{
-			"explicit empty registers nothing",
+			"an unlisted new key registers",
 			&auth.Credential{
-				Env:           map[string]string{"AWS_PROFILE": "prod-write", "AWS_REGION": "us-east-1"},
-				SecretEnvKeys: []string{},
+				Env:           map[string]string{"REGION": "vr", "NEW_TOKEN": "vn"},
+				PublicEnvKeys: []string{"REGION"},
 			},
-			nil, 0,
+			[]string{"vn"}, 1,
 		},
 		{
-			"a key named but absent from env registers nothing",
+			"all keys public registers nothing",
 			&auth.Credential{
-				Env:           map[string]string{"REGION": "vr"},
-				SecretEnvKeys: []string{"TOKEN"},
+				Env:           map[string]string{"AWS_PROFILE": "prod-write", "AWS_REGION": "us-east-1"},
+				PublicEnvKeys: []string{"AWS_PROFILE", "AWS_REGION"},
 			},
 			nil, 0,
 		},
