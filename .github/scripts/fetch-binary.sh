@@ -171,6 +171,14 @@ fetch_main() {
     echo "fetched=false" >> "$out"
   }
 
+  # warn_fallback is fallback plus a GitHub annotation, for the cases an
+  # operator should see on the run summary: a signature that does not
+  # verify, or checksums that could not be fetched after retries.
+  warn_fallback() {
+    echo "::warning title=reeve prebuilt not verified::$1 - falling back to source build"
+    echo "fetched=false" >> "$out"
+  }
+
   # The ONE hard failure: a digest mismatch against the verified signed
   # checksums - a tamper signal. Nothing was or will be consumed, and the
   # reason lands on stderr before the run fails.
@@ -262,12 +270,24 @@ fetch_main() {
   # 1. LIVE checksums + bundle, every run. Nothing is consumed without
   # them. Their fetch failure is a SOFT fallback stating the reason (gh's
   # real error surfaces); the cached archive is ignored.
+  # Transient network errors get up to three attempts before the fallback.
   echo "Fetching signed checksums for $tag from $repo"
-  if ! sums_log=$(gh release download "$tag" --repo "$repo" \
-    --pattern "$sums" --pattern "${sums}.bundle" --dir "$sums_dir" \
-    ${source_hash_file:+ --pattern "$source_hash_file"} \
-    --clobber 2>&1); then
-    fallback "checksums.txt or its signature could not be fetched for $tag (gh: $sums_log). The cached archive is ignored for this run; nothing was used"
+  local attempt sums_ok=false
+  for attempt in 1 2 3; do
+    if sums_log=$(gh release download "$tag" --repo "$repo" \
+      --pattern "$sums" --pattern "${sums}.bundle" --dir "$sums_dir" \
+      ${source_hash_file:+ --pattern "$source_hash_file"} \
+      --clobber 2>&1); then
+      sums_ok=true
+      break
+    fi
+    if [[ $attempt -lt 3 ]]; then
+      echo "checksums fetch attempt $attempt failed; retrying in $((attempt * ${REEVE_RETRY_DELAY:-2}))s"
+      sleep $((attempt * ${REEVE_RETRY_DELAY:-2}))
+    fi
+  done
+  if [[ "$sums_ok" != true ]]; then
+    warn_fallback "checksums.txt or its signature could not be fetched for $tag (gh: $sums_log). The cached archive is ignored for this run; nothing was used"
     return 0
   fi
 
@@ -275,7 +295,7 @@ fetch_main() {
   # (bundle missing, cosign unavailable, sig invalid) is a SOFT fallback
   # with the reason; the cached archive is ignored.
   if ! verify_signature "$sums_dir/$sums" "$sums_dir/${sums}.bundle"; then
-    fallback "$sums for $tag could not be verified; the cached archive is ignored for this run and nothing was consumed"
+    warn_fallback "$sums for $tag could not be verified; the cached archive is ignored for this run and nothing was consumed"
     return 0
   fi
 

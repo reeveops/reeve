@@ -6,8 +6,10 @@ branding:
   color: blue
 
 # NOTE: Install is three-tier, cache first:
-#   1. Cache hit on the source hash -> reuse the cached binary (seconds).
-#   2. Cache miss -> try a prebuilt binary:
+#   1. Every run fetches the release's checksums.txt and its cosign bundle
+#      and verifies the signature. A cached archive for the resolved tag is
+#      re-checked against those live checksums before use.
+#   2. No cached archive -> download the prebuilt archive:
 #        @vX.Y.Z[-pre] -> that release's tarball, verified against the
 #                         release's checksums.txt (signed release pipeline).
 #        @master/@next -> the source-matched per-push prerelease.

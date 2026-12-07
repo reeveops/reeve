@@ -166,6 +166,7 @@ run_fetch() {
     GH_FAKE_FIXTURE2="${GH_FAKE_FIXTURE2:-}" \
     REEVE_ARCHIVE_DIR="${REEVE_ARCHIVE_DIR:-}" \
     REEVE_CACHE_KEY="${REEVE_CACHE_KEY:-}" \
+    REEVE_RETRY_DELAY=0 \
     bash "$FETCH_SCRIPT" > "$case_dir/log" 2>&1
   printf '%s\n' "$?" > "$case_dir/code"
   printf '%s\n' "$case_dir"
@@ -241,6 +242,8 @@ assert_contains "$(cat "$sums_dir_fail/log")" "could not be fetched for fake-rel
 assert_contains "$(cat "$sums_dir_fail/log")" "gh: simulated release download failure (HTTP 502)"
 assert_contains "$(cat "$sums_dir_fail/log")" "cached archive is ignored"
 [[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "the cached archive must not be touched on a sums fetch failure"
+assert_contains "$(cat "$sums_dir_fail/log")" "::warning title=reeve prebuilt not verified::"
+[[ "$(grep -c -- '--pattern checksums.txt ' "$sums_dir_fail/gh.calls" || true)" -eq 3 ]] || fail "the checksums fetch must be tried three times: $(cat "$sums_dir_fail/gh.calls")"
 
 # Policy row: cosign unavailable -> SOFT fallback; cached archive ignored.
 REEVE_ARCHIVE_DIR="$good_cached_dir"
@@ -264,6 +267,7 @@ assert_eq "$(cat "$bad_signature_dir/output")" fetched=false
 assert_contains "$(cat "$bad_signature_dir/log")" "signature verification FAILED"
 assert_contains "$(cat "$bad_signature_dir/log")" "could not be verified; the cached archive is ignored"
 [[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "the cached archive must not be touched on a bad signature"
+assert_contains "$(cat "$bad_signature_dir/log")" "::warning title=reeve prebuilt not verified::"
 
 GH_FAKE_API_EMPTY=true
 missing_dir=$(run_fetch missing-release "$commit_ref" "$good_fixture")
