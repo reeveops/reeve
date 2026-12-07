@@ -22,6 +22,14 @@ import (
 // age, which would hold the freshness gate at green indefinitely.
 const maxPreviewClockSkew = 2 * time.Minute
 
+// skippedFutureManifest records a manifest skipped for a future created_at.
+type skippedFutureManifest struct {
+	key       string
+	createdAt string
+	clock     time.Time
+	parsedAt  time.Time
+}
+
 // FuturePreviewError reports that every candidate manifest for the commit
 // is dated ahead of the clock beyond the allowed skew. The apply fails
 // closed; the named manifest is the newest skipped one. Re-run
@@ -96,7 +104,8 @@ func loadPreviewSnapshot(ctx context.Context, store blob.Store, prNumber int, co
 	if err != nil {
 		return PreviewSnapshot{}, fmt.Errorf("preview manifest %q has invalid created_at %q: %w", best.RunID, best.CreatedAt, err)
 	}
-	age := now().Sub(createdAt)
+	// A stamp inside maxPreviewClockSkew can be slightly ahead. Treat it as age zero.
+	age := max(now().Sub(createdAt), 0)
 	snapshot := PreviewSnapshot{
 		statuses:     make(map[string]PreviewStatus, len(best.Stacks)),
 		stackCount:   len(best.Stacks),
@@ -202,12 +211,7 @@ func newestPreviewManifest(ctx context.Context, store blob.Store, prNumber int, 
 	}
 	var best *manifest
 	var bestCreatedAt time.Time
-	var skippedFuture []struct {
-		key       string
-		createdAt string
-		clock     time.Time
-		parsedAt  time.Time
-	}
+	var skippedFuture []skippedFutureManifest
 	for _, k := range keys {
 		runID, identityBound, candidate := previewManifestCandidate(k, prefix, commitSHA)
 		if !candidate {
@@ -252,12 +256,7 @@ func newestPreviewManifest(ctx context.Context, store blob.Store, prNumber int, 
 		if ahead := createdAt.Sub(now()); ahead > maxPreviewClockSkew {
 			slog.Warn("preview manifest dated in the future; skipped",
 				"key", k, "created_at", m.CreatedAt, "clock", now().Format(time.RFC3339))
-			skippedFuture = append(skippedFuture, struct {
-				key       string
-				createdAt string
-				clock     time.Time
-				parsedAt  time.Time
-			}{k, m.CreatedAt, now(), createdAt})
+			skippedFuture = append(skippedFuture, skippedFutureManifest{k, m.CreatedAt, now(), createdAt})
 			continue
 		}
 		if best == nil || createdAt.After(bestCreatedAt) ||
