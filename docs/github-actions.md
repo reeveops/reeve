@@ -209,6 +209,11 @@ The documented candidate `d31c814640689c2f2e1b0d02d2bc11a80a94faab` includes the
 | `master` / `next` | Source-matched per-push prerelease, or source build; the branch moves. |
 | Other branches/forks | Source build. |
 
+Each push to `master` or `next` publishes its own prerelease tagged `<branch>-<full-sha>`, for example `master-0123456789abcdef0123456789abcdef01234567`.
+Its assets are `reeve_<full-sha>_linux_amd64.tar.gz`, `reeve_<full-sha>_linux_arm64.tar.gz`, `source-hash.txt`, `checksums.txt`, and `checksums.txt.bundle`.
+Older edge builds used the 7-character SHA in tags and asset names; if you download edge assets by name outside the action, switch to the full SHA.
+`reeve --version` on an edge build reports `<branch>-<full-sha>` as the version and the full SHA as the commit.
+
 Cache identity includes the source repository/hash, variant, platform, and cache schema; cache publication precedes workload execution.
 Unavailable or unverifiable downloads fall back to a source build, which still requires a functioning toolchain and dependency access.
 
