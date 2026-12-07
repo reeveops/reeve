@@ -186,6 +186,8 @@ Never combine `pull_request_target` with execution of untrusted PR code and priv
 
 The controller uses `github.token` by default; a GitHub App installation token supplied as `reeve_token` changes its GitHub API identity.
 For a custom composite-action job, supply that token as `github-token` instead.
+The action sets `REEVE_TOKEN_IS_DEFAULT=true` when `github-token` is the workflow's `github.token`, and reeve then writes comments as `github-actions[bot]`.
+With any other token, reeve resolves its comment login through `/user` or [`comments.author`](configuration.md#commentsauthor).
 
 Register and install an App with the repository permissions your flow needs: Contents read, Checks read, Pull requests write, and Issues write.
 Team membership resolution may require additional organization access; verify that access when using team approvers.
