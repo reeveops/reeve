@@ -109,16 +109,20 @@ func TestEvaluate_DismissOnNewCommitAppliesToComments(t *testing.T) {
 }
 
 // An unpinned comment approval (a bare `/reeve approve` with no SHA) cannot be
-// trusted to identify the commit it approved, so dismiss_on_new_commit must
-// dismiss it - otherwise a stale approval survives an unreviewed push. With
-// dismiss_on_new_commit off, an unpinned approval still counts.
+// tied to the commit it approved. With allow_unpinned_comment_approvals false
+// (the Rules zero value; the config layer defaults it to true), dismiss_on_new_commit
+// dismisses it. With dismiss_on_new_commit off, it always counts.
 func TestEvaluate_UnpinnedCommentApprovalDismissedOnNewCommit(t *testing.T) {
 	pr := PR{Number: 1, HeadSHA: "sha2", Author: "author", RepoPrivate: true}
 	appr := []Approval{{Source: SourcePRComment, Approver: "reviewer", CommitSHA: "sha2", SubmittedAt: time.Now(), Pinned: false}}
 
 	dismiss := Rules{RequiredApprovals: 1, DismissOnNewCommit: true}
-	if res := Evaluate(dismiss, appr, pr, nil, pr.Author, time.Now()); res.Satisfied {
-		t.Fatalf("unpinned comment approval must be dismissed under dismiss_on_new_commit; trace=%v", res.Trace)
+	res := Evaluate(dismiss, appr, pr, nil, pr.Author, time.Now())
+	if res.Satisfied {
+		t.Fatalf("unpinned comment approval must be dismissed when allow_unpinned_comment_approvals is false; trace=%v", res.Trace)
+	}
+	if !traceContains(res.Trace, "allow_unpinned_comment_approvals: false") {
+		t.Fatalf("the lockdown trace must name the setting that requires a SHA; trace=%v", res.Trace)
 	}
 
 	keep := Rules{RequiredApprovals: 1, DismissOnNewCommit: false}

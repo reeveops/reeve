@@ -101,6 +101,7 @@ approvals:
     approvers: ["@org/infra-reviewers"]
     codeowners: true               # honor CODEOWNERS alongside team rules
     dismiss_on_new_commit: true
+    allow_unpinned_comment_approvals: true  # bare "/reeve approve" counts; false requires the SHA
   stacks:
     "*/prod":
       required_approvals: 2

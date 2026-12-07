@@ -27,7 +27,7 @@ type Approval struct {
 	// (`/reeve approve <sha>`); a bare `/reeve approve` is unpinned, because the
 	// SHA that was HEAD when the comment was posted cannot be reconstructed
 	// from forgeable git timestamps. Evaluate dismisses unpinned approvals when
-	// dismiss_on_new_commit is enabled.
+	// dismiss_on_new_commit is on and AllowUnpinnedComments is off.
 	Pinned bool
 }
 
@@ -59,10 +59,11 @@ type Rules struct {
 	RequireAllGroups   bool // approvers list treated as groups
 	DismissOnNewCommit bool
 	// AllowUnpinnedComments, when true, counts an unpinned comment approval (a
-	// bare `/reeve approve` with no SHA) even under DismissOnNewCommit. Off by
-	// default: an unpinned approval is not bound to a reviewed commit, so the
-	// secure default dismisses it. Has no effect on pr_review approvals (always
-	// pinned) or when DismissOnNewCommit is off.
+	// bare `/reeve approve` with no SHA) even under DismissOnNewCommit. The
+	// config layer defaults it to true; set it false to require
+	// `/reeve approve <sha>`. The zero value here is false, so a Rules built
+	// without config stays strict. Has no effect on pr_review approvals
+	// (always pinned) or when DismissOnNewCommit is off.
 	AllowUnpinnedComments bool
 	Freshness             time.Duration // 0 = no freshness requirement
 	// CommentCommand is the pr_comment trigger phrase that traces tell users to
@@ -191,7 +192,7 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 				// a reviewed commit. Dismiss it unless the operator opted into
 				// accepting bare approvals as approve-and-stick.
 				if !rules.AllowUnpinnedComments {
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; re-approve naming the full SHA, e.g. `%s %s`, or set approvals.allow_unpinned_comment_approvals)", a.Approver, rules.commentCommand(), pr.HeadSHA))
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; this stack sets allow_unpinned_comment_approvals: false, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {
