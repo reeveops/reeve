@@ -245,44 +245,33 @@ func TestLockBlockedPrStaysQueued(t *testing.T) {
 	}
 }
 
-// TestDequeueSweepsStaleRunEntries proves the run-id scoping the dequeue
-// relies on: UnlockPR removes a PR's queue entries regardless of which run
-// enqueued them, so an entry left behind by an earlier run (a crashed run
-// between enqueue and dequeue) is swept by a later removal for the same PR.
-func TestDequeueSweepsStaleRunEntries(t *testing.T) {
+// TestGateDeniedDequeueKeepsOtherRunEntries pins the store-level scope of the
+// cleanup apply runs: UnlockRun removes only the current run's entry. An
+// entry another run of the same PR left behind is untouched, as is any other
+// PR's entry.
+func TestGateDeniedDequeueKeepsOtherRunEntries(t *testing.T) {
 	ctx := context.Background()
 	_, ls := applyQueueFixture(t, &bgVCS{}, true)
 
-	// Seed PR 18's single queue entry directly (a store holds ONE queue
-	// entry per PR: TryAcquire refuses an already-queued PR), then prove a
-	// later run's removal sweeps it regardless of the enqueuing run id.
 	if _, ok, err := ls.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 18, RunID: "apply-1-older", Actor: "alice"}, time.Hour); err != nil || ok {
-		t.Fatalf("seed stale queue entry: ok=%v err=%v", ok, err)
+		t.Fatalf("seed earlier-run queue entry: ok=%v err=%v", ok, err)
 	}
-
-	// The current run's dequeue (run id apply-9) must remove the ONE stale
-	// entry the earlier run enqueued: the sweep keys on the PR, not the
-	// run id.
-	if _, err := ls.UnlockPR(ctx, "api", "prod", 18, "apply-9", time.Hour, false); err != nil {
-		t.Fatalf("UnlockPR: %v", err)
+	if _, err := ls.UnlockRun(ctx, "api", "prod", 18, "apply-9", time.Hour); err != nil {
+		t.Fatalf("UnlockRun: %v", err)
 	}
 	l, _, err := ls.Get(ctx, "api", "prod")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var older, pr19 bool
 	for _, q := range l.Queue {
-		if q.PR == 18 {
-			t.Fatalf("stale entry for run %q survived the dequeue: %+v", q.RunID, l.Queue)
-		}
+		older = older || (q.PR == 18 && q.RunID == "apply-1-older")
+		pr19 = pr19 || q.PR == 19
 	}
-	// PR 19 (a different PR) keeps its entry.
-	found19 := false
-	for _, q := range l.Queue {
-		if q.PR == 19 {
-			found19 = true
-		}
+	if !older {
+		t.Fatalf("UnlockRun for apply-9 removed another run's entry: %+v", l.Queue)
 	}
-	if !found19 {
-		t.Fatalf("another PR's queue entry must survive the sweep: %+v", l.Queue)
+	if !pr19 {
+		t.Fatalf("another PR's queue entry must survive: %+v", l.Queue)
 	}
 }
