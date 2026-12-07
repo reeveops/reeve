@@ -294,11 +294,9 @@ func (e *Engine) Preview(ctx context.Context, stack discovery.Stack, opts iac.Pr
 	}, nil
 }
 
-// previewDiff runs `pulumi preview --diff` and returns the human-readable
-// colorizable diff output. Errors are non-fatal - caller uses empty string.
-// The diff run must carry the SAME refresh flag and ExtraArgs as the first
-// run: two invocations with different arguments can disagree, and the
-// reviewer-facing diff must explain the plan the preview actually computed.
+// previewDiff runs `pulumi preview --diff` with the same refresh flag and
+// ExtraArgs as Preview, so the reviewer diff explains the saved plan.
+// It never passes --save-plan, and its errors are non-fatal.
 func (e *Engine) previewDiff(ctx context.Context, stack discovery.Stack, opts iac.PreviewOpts) string {
 	cwd := opts.Cwd
 	if cwd == "" {
