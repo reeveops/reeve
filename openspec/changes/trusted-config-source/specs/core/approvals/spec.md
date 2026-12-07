@@ -12,7 +12,7 @@
 
 ### Requirement: Break-glass CODEOWNERS base locking is optional and off by default
 
-The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_glass.codeowners_from_base` MUST default to `false`: false preserves HEAD-resolved CODEOWNERS, while true resolves the break-glass `codeowners` source from the exact trusted base SHA. When true, PR CODEOWNERS edits MUST be inert until merge. Base-authorized reviewers and operators MUST remain able to approve under ordinary rules and invoke Reeve on a PR changing both infrastructure and CODEOWNERS, subject to the independent `reject_self_authorization` rule.
+The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_glass.codeowners_from_base` MUST default to `false`: false preserves HEAD-resolved CODEOWNERS, while true resolves the break-glass `codeowners` source from the exact trusted base SHA. When true, PR CODEOWNERS edits MUST be inert until merge.
 
 #### Scenario: Default preserves head-resolved CODEOWNERS
 
@@ -39,6 +39,19 @@ The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_gla
 - **THEN** Reeve uses the base branch as the CODEOWNERS ref and the HEAD CODEOWNERS edit is inert until merge
 - **AND** the operator remains eligible to invoke Reeve without authority from the HEAD edit
 - **AND** reviewers authorized on the base remain eligible to approve under the ordinary approval rules
+
+### Requirement: Lint warns when break-glass CODEOWNERS is head-resolved
+
+`reeve lint` MUST warn, without failing, when the break-glass `codeowners` source is enabled and `break_glass.codeowners_from_base` is false.
+
+#### Scenario: Lint warns when the CODEOWNERS source is head-resolved
+
+- **GIVEN** the break-glass `codeowners` source is enabled
+- **AND** `break_glass.codeowners_from_base` is omitted or false
+- **WHEN** an operator runs `reeve lint`
+- **THEN** lint prints a warning that a PR can grant itself break-glass by editing CODEOWNERS
+- **AND** the warning names `break_glass.codeowners_from_base: true` as the fix
+- **AND** lint does not fail on this warning
 
 ### Requirement: Authorizing-file handling covers both config extensions
 
