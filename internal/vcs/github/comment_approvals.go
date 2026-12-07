@@ -27,8 +27,8 @@ import (
 // are attacker-settable (a pushed commit can be backdated to appear "older"
 // than the comment). So a comment approval is bound to a commit only when the
 // commenter names it explicitly: `/reeve approve <sha>`. A bare `/reeve approve`
-// is left unpinned. It counts unless the stack sets
-// allow_unpinned_comment_approvals: false under dismiss_on_new_commit.
+// is left unpinned. Under dismiss_on_new_commit, approvals.Evaluate decides
+// whether it counts from allow_unpinned_comment_approvals and repo visibility.
 func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg vcs.CommentApprovalConfig) ([]approvals.Approval, error) {
 	prefixes, verb := parseCommentTrigger(cfg)
 	allowed := normalizeAssociations(cfg.AllowedAssociations)
@@ -119,8 +119,8 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 //
 // A bare `/reeve approve` (arg == "") is UNPINNED: reeve cannot know, from the
 // comment alone, which commit was HEAD when it was posted, so it must not be
-// trusted to identify approved code. approvals.Evaluate dismisses an unpinned
-// approval only when allow_unpinned_comment_approvals is false.
+// trusted to identify approved code. approvals.Evaluate decides whether an
+// unpinned approval counts.
 //
 // `/reeve approve <sha>` is PINNED only when <sha> is the full 40-character
 // HEAD SHA: git committer timestamps are attacker-settable, so a 7-character

@@ -46,6 +46,7 @@ A green Actions job alone does not prove infrastructure was deployed.
 | `/reeve refresh --dry-run` | Preview state reconciliation without writing state. |
 | `/reeve refresh [--all]` | Reconcile state with live resources; `--all` selects all declared stacks. |
 | `/reeve explain [project/stack]` | Report approval rules, locks, and current gates without invoking an engine. |
+| `/reeve approve` | Add an approval when comment approvals are enabled. It stays valid after new commits; see [bare or SHA-pinned approvals](#bare-or-sha-pinned-approvals). |
 | `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. `<sha>` must be the full 40-character HEAD SHA. |
 | `/reeve unlock [project/stack] [--force]` | Remove this PR's lock/queue entries; force is needed for its active holder. |
 | `/reeve help` | Show available commands. |
@@ -189,21 +190,30 @@ only when every condition holds:
   "the comment was edited after posting" and names the command to post again.
   Post a new comment instead of editing the old one.
 
-**Bare or SHA-pinned approvals.** By default a bare `/reeve approve` counts.
-Teams that want each approval tied to the reviewed commit can require the SHA.
+### Bare or SHA-pinned approvals
 
-| Comment | Default | `allow_unpinned_comment_approvals: false` |
-| --- | --- | --- |
-| `/reeve approve` | Counts, and stays valid after new commits | Does not count. The trace prints the command to post. |
-| `/reeve approve <full-sha>` | Counts while `<sha>` is HEAD | Counts while `<sha>` is HEAD |
-| `/reeve approve <short-sha>` | Does not count | Does not count |
+On a private repository a bare `/reeve approve` counts by default. Teams that
+want each approval tied to the reviewed commit can require the SHA.
 
-A bare approve stays valid after new commits because a comment carries no commit
-id. reeve cannot work out which commit was HEAD when the comment was posted:
-git committer timestamps are set by whoever pushes, so a commit can be
-backdated to look older than the approval. A PR review does carry GitHub's
-commit id, so `dismiss_on_new_commit` (default on) still dismisses stale reviews
-and stale `/reeve approve <sha>` comments either way.
+| Comment | Private repo, default | Public repo, default | `allow_unpinned_comment_approvals: false` |
+| --- | --- | --- | --- |
+| `/reeve approve` | Counts. Every later push still counts as approved. | Does not count. The trace prints the command to post. | Does not count. The trace prints the command to post. |
+| `/reeve approve <full-sha>` | Counts while `<sha>` is HEAD | Counts while `<sha>` is HEAD | Counts while `<sha>` is HEAD |
+| `/reeve approve <short-sha>` | Does not count | Does not count | Does not count |
+
+After a bare approve, every later push to the PR still counts as approved. Set
+`allow_unpinned_comment_approvals: false` on stacks where that is not
+acceptable. reeve cannot tie a bare approve to a commit: a comment carries no
+commit id, and git committer timestamps are set by whoever pushes, so a commit
+can be backdated to look older than the approval.
+
+On a public repository an outside contributor can push to the head branch, so
+a bare approve counts only when you set `allow_unpinned_comment_approvals: true`
+explicitly.
+
+A PR review carries GitHub's commit id. `dismiss_on_new_commit` (default on)
+dismisses stale reviews and stale `/reeve approve <sha>` comments, whatever
+`allow_unpinned_comment_approvals` is set to.
 
 To require a SHA, set `allow_unpinned_comment_approvals: false`. It rides on any
 approval rule, so you can lock down only some stacks:
@@ -215,11 +225,14 @@ approvals:
       allow_unpinned_comment_approvals: false  # prod approvals must name the SHA
 ```
 
-When a stack requires a SHA, the `/reeve explain` trace for a bare approve prints
-the exact command to post, with the full HEAD SHA. The short SHA in reeve's
-comment headers is for display and never counts as an approval. When
-`dismiss_on_new_commit` is `false`, every comment approval counts regardless of
-this setting.
+When a bare approve does not count, the `/reeve explain` trace prints the exact
+command to post, with the full HEAD SHA. The short SHA in reeve's comment
+headers is for display and never counts as an approval. When
+`dismiss_on_new_commit` is `false`, every comment approval counts, whatever
+`allow_unpinned_comment_approvals` is set to.
+
+Upgrading: comment approvals that named a short SHA prefix no longer count.
+Approvers post `/reeve approve <full-sha>` once.
 
 > Posting `/reeve approve` also refreshes the approved-state notification
 > (Slack "ready to apply"), mirroring the `pull_request_review` path. The
