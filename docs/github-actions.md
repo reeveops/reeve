@@ -128,8 +128,10 @@ jobs:
 ```
 
 Paths outside a root do not select its stacks; paths inside it are mapped relative to that root.
-The shared workflow keys its preview concurrency group by repository, PR, and root path, so previews for different roots of the same PR run concurrently without cancelling each other.
-A new preview for the same root cancels its predecessor, as usual.
+The shared workflow keys the preview concurrency group by repository, PR, and `root`.
+Previews for different roots of one PR run at the same time.
+A new preview for the same root cancels its predecessor.
+The `root` value is used verbatim, so `./infra` and `infra` are two groups.
 The evolving [reeve-test layout](https://github.com/reeveops/reeve-test#opentofu--terraform-scenarios-tf) demonstrates separate consumer roots.
 
 ## Drift and maintenance callers
