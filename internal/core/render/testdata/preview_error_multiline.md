@@ -3,6 +3,8 @@
 
 **1 stack changed**
 
+Planned commit `deadbee`
+
 | Stack | Env | ➕ Add | 🔄 Change | ➖ Delete | 🔁 Replace | Status |
 |---|---|---|---|---|---|---|
 | api/prod | prod | 0 | 0 | 0 | 0 | 🔴 error |

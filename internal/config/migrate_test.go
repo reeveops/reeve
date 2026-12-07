@@ -261,3 +261,43 @@ func TestMigrateLeavesOtherConfigTypesAlone(t *testing.T) {
 		t.Fatal("shared.yaml should be untouched")
 	}
 }
+
+func TestMigrateUnpinnedToApprovalBinding(t *testing.T) {
+	root := writeReeve(t, map[string]string{
+		"shared.yaml": `version: 1
+config_type: shared
+bucket:
+  type: filesystem
+  name: ./.reeve-state
+approvals:
+  default:
+    # plain approvals are fine here
+    allow_unpinned_comment_approvals: true
+  stacks:
+    "*/prod":
+      allow_unpinned_comment_approvals: false
+`,
+		"pulumi.yaml": engineYAMLMin,
+	})
+	dir := filepath.Join(root, ".reeve")
+	if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "approval_binding") {
+		t.Fatalf("the old key must be rejected with a pointer at approval_binding, got %v", err)
+	}
+	if err := NewMigrator().MigrateDirectory(dir, false); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	text, _ := os.ReadFile(filepath.Join(dir, "shared.yaml"))
+	s := string(text)
+	if strings.Contains(s, "allow_unpinned_comment_approvals") {
+		t.Fatalf("old key survived:\n%s", s)
+	}
+	if !strings.Contains(s, "approval_binding: standard") || !strings.Contains(s, "approval_binding: strict_sha") {
+		t.Fatalf("true must become standard and false strict_sha:\n%s", s)
+	}
+	if !strings.Contains(s, "plain approvals are fine here") {
+		t.Fatalf("comment lost:\n%s", s)
+	}
+	if _, err := Load(root); err != nil {
+		t.Fatalf("migrated config must load: %v", err)
+	}
+}

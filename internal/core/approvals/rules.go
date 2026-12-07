@@ -24,10 +24,10 @@ type Approval struct {
 	// Pinned reports whether CommitSHA authoritatively identifies the approved
 	// commit. A pr_review is always pinned (GitHub records its commit_id). A
 	// pr_comment is pinned only when the commenter named the SHA explicitly
-	// (`/reeve approve <sha>`); a bare `/reeve approve` is unpinned, because the
+	// (`/reeve approve <sha>`); a plain `/reeve approve` is unpinned, because the
 	// SHA that was HEAD when the comment was posted cannot be reconstructed
-	// from forgeable git timestamps. Evaluate dismisses unpinned approvals when
-	// dismiss_on_new_commit is on and AllowUnpinnedComments is off.
+	// from forgeable git timestamps. Under dismiss_on_new_commit, the rule's
+	// ApprovalBinding decides whether an unpinned approval counts.
 	Pinned bool
 }
 
@@ -49,6 +49,53 @@ type PR struct {
 	RepoPrivate bool
 	OpenedAt    time.Time // when the PR was opened; zero if the adapter didn't supply it
 	Changed     []string  // changed file paths; feeds CODEOWNERS
+	// SameChanges lists earlier commits whose PR changes (files and contents
+	// against the base) are identical to HEAD's, so an approval on one still
+	// covers HEAD - typically HEAD only merged the base branch in. The VCS
+	// layer fills it and leaves a commit out whenever it cannot prove the
+	// match; a missing entry dismisses the approval (fail closed).
+	SameChanges map[string]bool
+}
+
+// ApprovalBinding sets how strictly an approval is tied to a commit.
+type ApprovalBinding string
+
+const (
+	// BindingDefault is the unset value: standard on a private repository
+	// and sha on a public one, where an outside contributor can push to the
+	// head branch after a plain approval.
+	BindingDefault ApprovalBinding = ""
+	// BindingStandard counts a plain `/reeve approve` and keeps approvals
+	// across commits that leave the PR's changes identical.
+	BindingStandard ApprovalBinding = "standard"
+	// BindingSHA requires a pinned approval (`/reeve approve <full-sha>` or a
+	// review) and keeps it across commits that leave the PR's changes
+	// identical, such as a merge of the base branch.
+	BindingSHA ApprovalBinding = "sha"
+	// BindingStrictSHA requires a pinned approval of the current HEAD; any
+	// new commit, a base merge included, dismisses it.
+	BindingStrictSHA ApprovalBinding = "strict_sha"
+)
+
+// ValidBinding reports whether b is a value operators may write.
+func ValidBinding(b ApprovalBinding) bool {
+	switch b {
+	case BindingDefault, BindingStandard, BindingSHA, BindingStrictSHA:
+		return true
+	}
+	return false
+}
+
+// effective resolves the unset binding from repository visibility. A public
+// repository is the fail-closed default when visibility is unknown.
+func (b ApprovalBinding) effective(pr PR) ApprovalBinding {
+	if b != BindingDefault {
+		return b
+	}
+	if pr.RepoPrivate {
+		return BindingStandard
+	}
+	return BindingSHA
 }
 
 // Rules is the merged approvals.yaml-ish surface for a single stack.
@@ -58,20 +105,10 @@ type Rules struct {
 	Codeowners         bool
 	RequireAllGroups   bool // approvers list treated as groups
 	DismissOnNewCommit bool
-	// AllowUnpinnedComments, when true, counts an unpinned comment approval (a
-	// bare `/reeve approve` with no SHA) even under DismissOnNewCommit. The
-	// config layer defaults it to true; set it false to require
-	// `/reeve approve <sha>`. The zero value here is false, so a Rules built
-	// without config stays strict. Has no effect on pr_review approvals
-	// (always pinned) or when DismissOnNewCommit is off.
-	AllowUnpinnedComments bool
-	// AllowUnpinnedCommentsSet reports that the operator set
-	// allow_unpinned_comment_approvals explicitly. On a public repository an
-	// unset (defaulted) true does not count bare approvals: anyone who can push
-	// to the head branch, including an outside contributor, could push after
-	// the approval.
-	AllowUnpinnedCommentsSet bool
-	Freshness                time.Duration // 0 = no freshness requirement
+	// Binding is approval_binding. It only matters under DismissOnNewCommit:
+	// with dismissal off, every approval counts whatever its commit.
+	Binding   ApprovalBinding
+	Freshness time.Duration // 0 = no freshness requirement
 	// CommentCommand is the pr_comment trigger phrase that traces tell users to
 	// re-post. Resolve fills it from Config.CommentCommand.
 	CommentCommand string
@@ -148,9 +185,8 @@ func Resolve(cfg Config, ref string) Rules {
 		if r.Present["dismiss_on_new_commit"] {
 			out.DismissOnNewCommit = r.Rules.DismissOnNewCommit
 		}
-		if r.Present["allow_unpinned_comment_approvals"] {
-			out.AllowUnpinnedComments = r.Rules.AllowUnpinnedComments
-			out.AllowUnpinnedCommentsSet = true
+		if r.Present["approval_binding"] {
+			out.Binding = r.Rules.Binding
 		}
 		if r.Present["freshness"] {
 			out.Freshness = r.Rules.Freshness
@@ -194,33 +230,43 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 	var stale []string
 	for _, a := range approvals {
 		if rules.DismissOnNewCommit {
+			binding := rules.Binding.effective(pr)
 			if !a.Pinned {
-				// An unpinned approval (a bare `/reeve approve`) is not bound to
-				// a reviewed commit. Dismiss it unless the operator opted into
-				// accepting bare approvals as approve-and-stick.
-				if !rules.AllowUnpinnedComments {
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; this rule sets allow_unpinned_comment_approvals: false, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, rules.commentCommand(), pr.HeadSHA))
-					continue
-				}
-				if !pr.RepoPrivate && !rules.AllowUnpinnedCommentsSet {
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; on a public repository a bare approve counts only when allow_unpinned_comment_approvals: true is set explicitly, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, rules.commentCommand(), pr.HeadSHA))
+				// A plain `/reeve approve` is not bound to a reviewed commit,
+				// so it counts only under approval_binding: standard.
+				if binding != BindingStandard {
+					why := fmt.Sprintf("this rule sets approval_binding: %s", binding)
+					if rules.Binding == BindingDefault {
+						why = "public repositories default to approval_binding: sha"
+					}
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval names no commit; %s, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, why, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {
-				// A pr_comment approval bound to anything but the full
-				// HEAD SHA does not count: the commenter named a
-				// short prefix, a typo, or an old commit. Prefixes of the
-				// current HEAD used to rebind to HEAD silently, which let a
-				// pre-planted 7-character prefix approve a future commit
-				// (committer timestamps are attacker-settable, so prefixes
-				// can be ground). State what was refused, the failing value,
-				// and the next step instead of a bare "dismissed".
+				// A pr_comment approval bound to anything but a full SHA does
+				// not count: the commenter named a short prefix or a typo.
+				// Prefixes of the current HEAD used to rebind to HEAD
+				// silently, which let a pre-planted 7-character prefix
+				// approve a future commit (committer timestamps are
+				// attacker-settable, so prefixes can be ground). State what
+				// was refused, the failing value, and the next step.
 				if a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA) {
 					res.Trace = append(res.Trace, fmt.Sprintf("Approval by @%s ignored: `%s` is not the full SHA of HEAD `%s`. Re-approve with `%s %s`.", a.Approver, a.CommitSHA, pr.HeadSHA, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
-				res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval on %s, HEAD is %s)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
-				continue
+				switch {
+				case binding == BindingStrictSHA:
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval on %s, HEAD is %s; approval_binding: strict_sha requires approval of HEAD)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
+					continue
+				case pr.SameChanges[a.CommitSHA]:
+					// The approved commit and HEAD change the same files to
+					// the same contents relative to base, so the approval
+					// covers exactly what is about to apply.
+					res.Trace = append(res.Trace, fmt.Sprintf("kept %s (approval on %s; HEAD %s has the same PR changes, so only the base branch moved)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
+				default:
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval on %s, HEAD is %s with different PR changes)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
+					continue
+				}
 			}
 		}
 		if a.Approver == author {

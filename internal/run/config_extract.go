@@ -120,19 +120,6 @@ func toApprovalsConfig(s *schemas.Shared) approvals.Config {
 	if s.Approvals.Default.DismissOnNewCommit == nil {
 		cfg.Default.DismissOnNewCommit = true
 	}
-	// A bare `/reeve approve` counts on a private repository unless the
-	// operator locks comment approvals to a named SHA with
-	// allow_unpinned_comment_approvals: false. A bare approve is not tied to a
-	// commit, so it reopens the approve-then-push gap described above; on a
-	// public repository, where an outside contributor can push to the head
-	// branch, approvals.Evaluate counts it only when the setting is explicit.
-	// Pinned approvals (`/reeve approve <sha>`, PR reviews) follow
-	// dismiss_on_new_commit whatever this is set to.
-	if s.Approvals.Default.AllowUnpinnedCommentApprovals == nil {
-		cfg.Default.AllowUnpinnedComments = true
-	} else {
-		cfg.Default.AllowUnpinnedCommentsSet = true
-	}
 	// Repo-wide policy: rides on the default rule and is not overridable
 	// per stack. Off by default (safe on public repos).
 	cfg.Default.AllowUnlistedApprovalsOnPublic = s.Approvals.AllowUnlistedApprovalsOnPublic
@@ -158,8 +145,8 @@ func toApprovalsConfig(s *schemas.Shared) approvals.Config {
 		if r.DismissOnNewCommit != nil {
 			present["dismiss_on_new_commit"] = true
 		}
-		if r.AllowUnpinnedCommentApprovals != nil {
-			present["allow_unpinned_comment_approvals"] = true
+		if r.ApprovalBinding != "" {
+			present["approval_binding"] = true
 		}
 		if r.Freshness != "" {
 			present["freshness"] = true
@@ -187,9 +174,7 @@ func toApprovalRule(r schemas.ApprovalRuleYAML, present map[string]bool) approva
 	if r.DismissOnNewCommit != nil {
 		out.DismissOnNewCommit = *r.DismissOnNewCommit
 	}
-	if r.AllowUnpinnedCommentApprovals != nil {
-		out.AllowUnpinnedComments = *r.AllowUnpinnedCommentApprovals
-	}
+	out.Binding = approvals.ApprovalBinding(r.ApprovalBinding)
 	if r.Freshness != "" {
 		if d, err := time.ParseDuration(r.Freshness); err == nil {
 			out.Freshness = d
