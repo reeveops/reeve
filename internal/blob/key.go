@@ -47,12 +47,8 @@ const digestSep = "__"
 // only. The lock store reads a lock's project/stack from the object's own
 // content rather than parsing them back out of its key.
 func SlugComponent(s, fallback string) string {
-	// The ONLY inputs returned verbatim are non-empty pass-through names.
-	// Everything else - including the empty string - lands in the
-	// transformed namespace, which always contains digestSep and which no
-	// pass-through name can reach. An earlier version returned the fallback
-	// verbatim for empty input, so an empty stack name and a stack
-	// literally named "stack" addressed the same lock.
+	// Only non-empty pass-through names are returned verbatim. Everything
+	// else, including "", gets a digest so it cannot alias a real name.
 	if s != "" && isPassthrough(s) {
 		return s
 	}
