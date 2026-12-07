@@ -84,13 +84,28 @@ change set.
 `engine.plan_locking` remains the existing boolean (`true`, `false`, or
 omitted for the default `true`). The new `engine.plan_locking_allow_replan`
 is a sibling boolean, not a nested `allow_replan` object. Existing YAML keeps
-its current type and meaning, strict decoding needs no boolean-or-object
-union, and no migration is required. Omission of the sibling key denies
+its current type and meaning, and strict decoding needs no boolean-or-object
+union. Omission of the sibling key denies
 availability recovery.
 
-Breaking as planned: applies that previously re-planned on a missing
-promised plan now fail unless the explicit availability recovery is enabled.
-Tamper and digest-binding failures always require a new preview and review.
+### Migration
+
+This is breaking. An apply that used to re-plan when its saved plan was
+missing, unreadable, or oversized now fails for that stack. The PR comment
+names the stack and the reason. To recover:
+
+1. Run a new preview (push a commit or comment `/reeve preview`), get it
+   approved, and apply again. This is the normal path.
+2. For a one-off availability failure, comment `/reeve apply --replan`. The
+   re-plan is recorded on the timeline and in the audit log.
+3. To allow re-planning on every apply, set
+   `engine.plan_locking_allow_replan: true` in the base branch's engine
+   config. It is trusted-owned, so a PR cannot set it for itself.
+
+A digest mismatch, or a recorded plan key without a digest, always needs a
+new preview and new approvals. `--replan` does not help there.
+
+The YAML shape needs no migration: `engine.plan_locking` stays a boolean.
 
 ## Trade-offs
 

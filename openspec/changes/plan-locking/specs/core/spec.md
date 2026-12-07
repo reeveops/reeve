@@ -5,20 +5,11 @@
 ### Requirement: Apply executes the plan the PR previewed
 
 When `engine.plan_locking` is enabled (the default) and the engine supports
-saved plans, preview SHALL store each stack's plan artifact under the run's own
-prefix and record its key AND SHA-256 digest on the stack's manifest entry. If
-storing or uploading the artifact fails at preview time, the manifest SHALL
-record NO plan key for that stack and the preview timeline SHALL carry the
-reason - a preview that cannot deliver its artifact keeps no promise about
-one. Apply SHALL fetch the recorded artifact for the commit being applied and
-hand it to the engine.
-
-Degradation SHALL be one-directional: the ONLY apply-time fallback is a
-manifest entry with no plan key, which re-plans with a loud timeline
-statement. A manifest entry that DOES record a plan key keeps a promise - a
-missing, unreadable, oversized, digest-less, or digest-mismatched artifact
-MUST NOT fall back to a fresh plan; it fails that stack closed per the next
-requirement. Neither direction SHALL be silent.
+saved plans, preview SHALL store each stack's plan and record its key and
+SHA-256 digest on the manifest entry. A preview that cannot store the plan
+SHALL record no key and say why on its timeline. Apply SHALL hand the
+recorded plan to the engine. The only apply-time fallback is an entry with no
+plan key, which re-plans with a loud timeline statement.
 
 #### Scenario: The reviewed plan is applied
 
@@ -43,21 +34,9 @@ requirement. Neither direction SHALL be silent.
 
 ### Requirement: The saved plan is digest-bound and its absence fails closed
 
-The manifest entry for a stored plan SHALL record the artifact's SHA-256
-digest. When a manifest records a plan key but the artifact is missing,
-unreadable, oversized (beyond the 64 MiB plan-artifact cap), digest-less, or
-does not match the recorded digest, apply SHALL fail that stack closed instead
-of silently computing a fresh plan.
-
-`engine.plan_locking` SHALL remain a boolean. The sibling boolean
-`engine.plan_locking_allow_replan` (default `false`) and per-run `--replan`
-flag, on the CLI and `/reeve apply` behind apply's actor gates, SHALL provide
-explicit availability recovery only for a missing, unreadable, or oversized
-promised artifact. Each re-plan SHALL be stated on the timeline and in the
-audit record with the actor. A digest mismatch or missing digest MUST NOT use
-this direct recovery path, even when requested; it requires a new preview and
-new approvals so old approvals cannot authorize an unreviewed replacement.
-A manifest with NO plan key remains the loud compatibility re-planning path.
+When a manifest records a plan key and the artifact is missing, unreadable,
+larger than 64 MiB, digest-less, or digest-mismatched, apply SHALL fail that
+stack closed instead of computing a fresh plan.
 
 #### Scenario: A manifest promises a plan that is missing
 
@@ -86,6 +65,15 @@ A manifest with NO plan key remains the loud compatibility re-planning path.
 - **THEN** the apply fails that stack, naming the stack, the plan key, and
   both digests
 - **AND** the mismatched artifact is treated as corrupt, never executed
+
+### Requirement: Re-plan recovery is explicit and limited to availability failures
+
+`engine.plan_locking` SHALL remain a boolean. The trusted key
+`engine.plan_locking_allow_replan` (default `false`) and the per-run
+`--replan` flag MAY re-plan a missing, unreadable, or oversized artifact,
+with the actor on the timeline and in the audit record. A digest mismatch or
+missing digest MUST NOT use this path; it needs a new preview and new
+approvals.
 
 #### Scenario: Replan cannot reuse old approvals after a digest mismatch
 

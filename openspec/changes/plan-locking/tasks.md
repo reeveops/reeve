@@ -7,6 +7,10 @@
       unreadable, oversized, or mismatched artifacts.
 - [ ] Add sibling boolean `engine.plan_locking_allow_replan` (default deny) while keeping `engine.plan_locking` as a boolean, and add the `--replan` per-run availability-recovery flag, both loud on timeline and audit. Existing boolean YAML needs no migration.
 - [ ] Restrict direct recovery to missing, unreadable, or oversized artifacts. On digest mismatch or a key without a digest, reject `--replan` and require a new preview plus new approvals; old approvals must not authorize the replacement plan.
+- [ ] Accept `--replan` on `/reeve apply` in `.github/scripts/classify-event.sh`. The strict argument allowlist from the explicit-comment-args change (reeveops/reeve#157) accepts only `--force`, `force`, and `--refresh` today, so `--replan` is refused until it is added there.
+- [ ] Read `engine.plan_locking_allow_replan` from trusted configuration; it is listed as trusted in the trusted-config-source ownership table.
+- [ ] Document the break and the three recovery paths in `docs/configuration.md` (plan locking section) and `docs/pull-requests.md` (apply section), and add a changelog entry.
+- [ ] When archiving, update the apply bullet in `openspec/specs/core/pr-flow/spec.md` to the fail-closed rule.
 - [ ] Keep the no-plan-key compatibility path narrow and loud; confirm the
       fresh-plan timeline entry names the stack and reason.
 - [ ] Malicious-corruption and digest-mismatch tests; prove replan cannot reuse old approvals after tamper or missing digests; availability-recovery audit tests; schema tests for boolean `plan_locking` plus its sibling key.
