@@ -115,6 +115,16 @@ verify_sha256() {
 #   per-commit edge build:   edge-build.yml@refs/heads/<resolved tag's branch>
 # A signature from any other workflow or ref (e.g. v0.8.0 and earlier, signed
 # from master) is refused and names what was required and found.
+# gha_warning <title> <message> emits a GitHub annotation so a failed signature
+# shows on the run summary, not only in the log. Values are escaped per the
+# workflow-command rules.
+gha_warning() {
+  local title="$1" msg="$2"
+  title=${title//%/%25}; title=${title//$'\r'/%0D}; title=${title//$'\n'/%0A}; title=${title//:/%3A}; title=${title//,/%2C}
+  msg=${msg//%/%25}; msg=${msg//$'\r'/%0D}; msg=${msg//$'\n'/%0A}
+  echo "::warning title=${title}::${msg}"
+}
+
 verify_signature() {
   local sums="$1" bundle="$2" id_re="$3" required_id="$4" what="$5"
   if ! command -v cosign > /dev/null 2>&1; then
@@ -306,6 +316,7 @@ fetch_main() {
     elif ! verify_signature "$workdir/$sums" "$workdir/${sums}.bundle" "$id_re" "$id_desc" "$what"; then
       ok=false
       reason="the checksums signature does not come from ${id_desc}"
+      gha_warning "reeve prebuilt signature not verified" "${what}: required ${id_desc}. Building reeve from source instead; see the job log for what cosign found."
     elif [[ "$kind" != "version" ]] && ! verify_sha256 "$workdir/$source_hash_file" "$workdir/$sums"; then
       ok=false
       reason="the fetched source-hash.txt does not match the signed checksums"

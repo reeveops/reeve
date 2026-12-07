@@ -197,6 +197,7 @@ unset COSIGN_FAKE_FAIL
 assert_eq "$(cat "$bad_signature_dir/output")" fetched=false
 [[ ! -e "$bad_signature_dir/reeve" ]] || fail "bad signature installed a binary"
 assert_contains "$(cat "$bad_signature_dir/log")" "signature verification FAILED"
+assert_contains "$(cat "$bad_signature_dir/log")" "::warning title=reeve prebuilt signature not verified::"
 
 wrong_source_fixture="$test_root/fixtures/wrong-source"
 make_fixture "$wrong_source_fixture" "$other_hash"
