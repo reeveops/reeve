@@ -399,31 +399,31 @@ runs:
           preview|"run preview")
             if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
               PR_NUMBER=$(jq -r .pull_request.number < "$GITHUB_EVENT_PATH")
-              "$REEVE_BIN" run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+              exec "$REEVE_BIN" run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             elif [[ "$GITHUB_EVENT_NAME" == "issue_comment" ]]; then
               PR_NUMBER=$(jq -r '.issue.number' < "$GITHUB_EVENT_PATH")
-              "$REEVE_BIN" run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+              exec "$REEVE_BIN" run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             else
-              "$REEVE_BIN" run preview --local "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+              exec "$REEVE_BIN" run preview --local "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             fi
             ;;
           approved|"run approved")
             # .pull_request.number on the review path; .issue.number on the
             # issue_comment path (/reeve approve).
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run approved --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" run approved --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             ;;
           ready|"run ready")
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run ready --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" run ready --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             ;;
           apply|"run apply")
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run apply --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" run apply --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             ;;
           refresh|"run refresh")
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run refresh --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" run refresh --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             ;;
           unlock)
             # PR-scoped lock cleanup: removes this PR from lock holders and
@@ -454,17 +454,17 @@ runs:
             ;;
           pr-help|"run pr-help")
             PR_NUMBER=$(jq -r '.issue.number // 0' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run pr-help --pr "$PR_NUMBER" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" run pr-help --pr "$PR_NUMBER" "${EXTRA_ARGS[@]}"
             ;;
           "run explain")
             # .issue.number on the issue_comment path; .pull_request.number
             # when a workflow passes command "run explain" on a PR event.
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number // 0' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run explain --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" run explain --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
             ;;
           *)
             CMD_ARGS=()
             read -r -a CMD_ARGS <<< "$CMD"
-            "$REEVE_BIN" "${CMD_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            exec "$REEVE_BIN" "${CMD_ARGS[@]}" "${EXTRA_ARGS[@]}"
             ;;
         esac
