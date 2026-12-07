@@ -114,6 +114,10 @@ func TestBreakGlassAuditWriteFailureRefusesToStart(t *testing.T) {
 	in := bgApplyInput(t, engine, fv, bgShared(&schemas.BreakGlassYAML{
 		Authorized: schemas.BreakGlassAuthorized{InternalList: []string{"alice"}},
 	}), store)
+	in.Notifications = &schemas.Notifications{
+		Header:   schemas.Header{Version: 2, ConfigType: "notifications"},
+		Channels: []schemas.ChannelYAML{{Type: "timeline_github", On: []string{"break_glass"}}},
+	}
 
 	_, err := Apply(ctx, in)
 	if err == nil || !strings.Contains(err.Error(), "intent audit write failed") {
@@ -121,6 +125,12 @@ func TestBreakGlassAuditWriteFailureRefusesToStart(t *testing.T) {
 	}
 	if len(engine.applied) != 0 {
 		t.Fatalf("engine must not run when the intent audit cannot be written: %v", engine.applied)
+	}
+	// The channel must not announce an override that refused to start.
+	for marker, bodies := range fv.comments {
+		if strings.HasPrefix(marker, "<!-- reeve:timeline:v1:") && strings.Contains(strings.Join(bodies, "\n"), "break-glass override") {
+			t.Fatalf("break_glass announced before its intent audit entry was written:\n%s", strings.Join(bodies, "\n"))
+		}
 	}
 	// No lock may be left held either.
 	l, _, err := in.Locks.Get(ctx, "api", "prod")

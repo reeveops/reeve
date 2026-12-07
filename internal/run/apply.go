@@ -466,25 +466,6 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			timeline.add(ctx, "⚠️", "preview history unavailable", "continuing under authorized break-glass: "+previewLoadReason)
 		}
 
-		// The break-glass notification fires as soon as the override is
-		// AUTHORIZED - whatever the gates then decide. It announces an
-		// emergency override in flight; the blocked stacks' gate comment is
-		// the record of what did not run.
-		if in.PRNumber > 0 && in.Notifications != nil {
-			channels := BuildNotifyChannels(ctx, in.Notifications, in.Blob, in.VCS)
-			bgSummaries := make([]summary.StackSummary, 0, len(target))
-			for _, s := range target {
-				bgSummaries = append(bgSummaries, summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env})
-			}
-			bgInput := PRNotifyInput{
-				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunURL: in.CIRunURL,
-				PRTitle: pr.Title, PRAuthor: pr.Author, Stacks: bgSummaries,
-			}
-			if err := NotifyPREvent(ctx, channels, notify.EventBreakGlass, bgInput); err != nil {
-				slog.Warn("notify break_glass failed", "err", err, "pr", in.PRNumber)
-			}
-		}
-
 		// Break-glass intent audit: an emergency override MUST leave a
 		// durable trace even if the process dies mid-apply, so the intent
 		// entry is written BEFORE any lock, credential, or engine call - and
@@ -516,6 +497,25 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		if err := in.AuditWriter.Write(ctx, intent); err != nil && !errors.Is(err, blob.ErrPreconditionFailed) {
 			timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply")
 			return nil, fmt.Errorf("break-glass intent audit write failed; refusing to apply: %w", err)
+		}
+
+		// The break-glass notification fires once the override is authorized
+		// AND its intent audit entry is written, whatever the gates then decide. It announces an
+		// emergency override in flight; the blocked stacks' gate comment is
+		// the record of what did not run.
+		if in.PRNumber > 0 && in.Notifications != nil {
+			channels := BuildNotifyChannels(ctx, in.Notifications, in.Blob, in.VCS)
+			bgSummaries := make([]summary.StackSummary, 0, len(target))
+			for _, s := range target {
+				bgSummaries = append(bgSummaries, summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env})
+			}
+			bgInput := PRNotifyInput{
+				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunURL: in.CIRunURL,
+				PRTitle: pr.Title, PRAuthor: pr.Author, Stacks: bgSummaries,
+			}
+			if err := NotifyPREvent(ctx, channels, notify.EventBreakGlass, bgInput); err != nil {
+				slog.Warn("notify break_glass failed", "err", err, "pr", in.PRNumber)
+			}
 		}
 	}
 
