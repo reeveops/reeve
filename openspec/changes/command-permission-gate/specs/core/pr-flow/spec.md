@@ -5,25 +5,12 @@
 ### Requirement: The level is read from the response's permission flags
 
 Every `/reeve` command dispatch and every counted `pr_comment` approval MUST
-require the comment actor to hold at least the repository permission named by
-`required-permission`. The actor's level MUST be read from the
-`user.permissions` object of the collaborator-permission response
-(`GET /repos/{owner}/{repo}/collaborators/{username}/permission`), which
-carries the boolean flags `admin`, `maintain`, `push`, `triage`, and `pull`.
-GitHub documents that this hash contains the BASE role permissions of the
-collaborator, so it is correct for a holder of a CUSTOM repository role too
-(a custom role inherits a predefined base role and the hash reflects that
-base). The level maps one-to-one: `admin` flag → `admin`; `maintain` flag
-(with `admin` false) → `maintain`; `push` flag → `write`.
-`triage`/`pull`-only or none of the flags → below the bar, which any accepted
-`required-permission` value denies. The response's top-level `permission`
-string MUST NOT be used for the level (it is the legacy field that folds
-`maintain` into `write`), and `role_name` MUST be recorded in traces and
-audit records as the assigned role - it is no longer the level source. The
-permission MUST be resolved through the source repository's
-collaborator-permission API and cached per invocation. A denial MUST name the
-actor, the association that passed, the observed level, and the required
-level.
+require the comment actor to hold at least the `required-permission` level.
+The level MUST come from the `user.permissions` flags of the
+collaborator-permission response, mapped `admin` to admin, `maintain` to
+maintain, and `push` to write. Anything less is below the bar. The legacy
+top-level `permission` string MUST NOT be used. A denial MUST name the actor, the
+association, the observed level, and the required level.
 
 #### Scenario: The level comes from the permission flags
 
@@ -79,6 +66,27 @@ level.
 - **WHEN** the actor dispatches any `reeve` command
 - **THEN** the permission is treated as `none` and the command is refused
 
+#### Scenario: An explicit command input on a comment event is checked too
+
+- **GIVEN** a workflow passes the action's `command:` input on an
+  `issue_comment` or `pull_request_review` event
+- **AND** the commenter passes the bot guard and `allowed-associations`
+- **WHEN** the event is classified
+- **THEN** the same permission lookup runs for the commenter before dispatch
+- **AND** a refusal fails the step and names the actor, the association, the
+  observed level, and the required level, in the same form as a typed
+  comment command
+
+#### Scenario: Break-glass uses the same lookup
+
+- **GIVEN** the collaborator-permission API is failing
+- **WHEN** an authorized operator comments `/reeve breakglass`
+- **THEN** the dispatch refuses, because break-glass is a comment command and
+  passes the same gate
+- **AND** the refusal states that the permission could not be evaluated and
+  that the comment can be re-run once the API answers
+- **AND** no break-glass apply starts without a resolved permission level
+
 #### Scenario: Workflow-owned events are unchanged
 
 - **GIVEN** `command:` input supplied by `workflow_dispatch`, `schedule`, or
@@ -103,26 +111,13 @@ not.
 
 ### Requirement: The permission bar resolves from trusted configuration, with the CLI flag above it
 
-The bar MUST have three sources with a fixed precedence: the
-`--required-permission` CLI flag (highest), the
-`approvals.required_permission` config key read from TRUSTED configuration,
-and the `required-permission` action input (lowest). The trusted config key
-SHALL override the action input whether it is explicitly set or left at its
-default, because the action input rides the caller's workflow file while the
-config key is the operator's reviewed repository authority. When a config
-key and an explicitly-set action input disagree, the config key MUST WIN and
-the run's log MUST state which source supplied the effective value. The log
-MUST name the effective source for every resolution. An unresolvable value
-at ANY layer (the flag, the config key, or the action input) MUST fail closed
-at load, naming the layer and the value.
+The bar MUST resolve in this order: the `--required-permission` flag, then
+the `approvals.required_permission` key from trusted configuration, then the
+`required-permission` action input. The config key MUST win over the action
+input even when the input is set explicitly. The log MUST name the
+effective source. An invalid value at any layer MUST fail closed.
 
-Trusted invocations retain the flag's normal highest precedence. A flag
-value arriving from an untrusted caller-controlled or comment surface MUST
-NOT lower a bar present in trusted configuration. Such an attempt MUST fail
-closed before dispatch or approval evaluation, naming the
-`untrusted-invocation-cannot-lower-required-permission` rule, the configured
-bar, and the attempted bar. An equal or higher untrusted flag value remains
-valid. Without a trusted config value, normal flag precedence applies.
+An untrusted flag MUST NOT lower a trusted bar; that fails closed.
 
 #### Scenario: The flag overrides both
 

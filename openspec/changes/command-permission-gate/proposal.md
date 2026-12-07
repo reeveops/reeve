@@ -32,9 +32,13 @@ permission.
 - The pr_comment approval source enforces the same permission bar for its
   commenters, using one permission lookup per comment author per
   invocation.
-- The explicit `command` input dispatch path (trusted workflow-owned events:
-  `workflow_dispatch`, `schedule`, `push`) is unchanged: it has no comment
-  actor to authorize - the caller is the workflow, not a user.
+- The explicit `command` input on `workflow_dispatch`, `schedule`, and
+  `push` is unchanged. Those events have no comment actor to authorize.
+- The explicit `command` input on `issue_comment` and
+  `pull_request_review` (gated by association since the explicit-command-gate
+  change) also runs the permission lookup for the commenter.
+- `/reeve breakglass` passes the same gate. A GitHub API outage therefore
+  blocks break-glass until the API answers; this keeps the gate fail-closed.
 
 ## Scope
 
