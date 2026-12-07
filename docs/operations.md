@@ -69,6 +69,16 @@ PR-scoped removal affects only that PR's entries and does not require the admini
 An active holder is refused unless `--force` is supplied; verify the owning apply has stopped before forcing removal.
 
 Administrative `reeve locks unlock api/prod` without `--pr` can clear another PR's holder and is governed by `locking.admin_override`.
+
+Every forced unlock (admin, `--pr N --force`, or `/reeve unlock --force`) writes two audit entries under `audit/YYYY/MM/DD/`:
+
+| Entry | Written | Contains |
+| --- | --- | --- |
+| `<id>-intent.json`, outcome `force_unlock_intent` | Before any lock changes | Actor, scope (`admin` or `pr`), reason, and the holder about to be cleared |
+| `<id>.json`, op `force_unlock` | After the unlock | The same fields plus the outcome and any promoted queue entry |
+
+If the intent entry cannot be written, the unlock refuses with `force-unlock refused: audit record could not be written` and changes nothing.
+Restore access to the bucket's `audit/` prefix, then retry.
 TTL expiry can be handled on acquisition or by `reeve maintenance run` / `reeve locks reap`.
 
 The default TTL is four hours, including promoted reservations; a running apply refreshes its lease.
