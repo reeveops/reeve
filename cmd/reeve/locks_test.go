@@ -219,7 +219,7 @@ func TestLocksUnlockEmptyAllowlistDenies(t *testing.T) {
 
 	_, err := runReeve(t, "locks", "unlock", "proj/dev",
 		"--actor", "alice", "--reason", "stuck apply")
-	want := "force-unlock refused: locking.admin_override.allowed is empty, so no one may force-unlock proj/dev; add the actor to that list"
+	want := "force-unlock refused: locking.admin_override.allowed is empty, so no one may force-unlock proj/dev; add the actor's GitHub login to locking.admin_override.allowed in shared.yaml"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("empty allowlist must deny with the exact refusal:\nwant: %s\ngot:  %v", want, err)
 	}

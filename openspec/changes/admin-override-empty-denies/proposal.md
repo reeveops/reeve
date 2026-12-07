@@ -14,7 +14,7 @@ An empty `locking.admin_override.allowed` denies everyone (D1). The refusal
 names the lock, the rule, and the fix:
 
 > force-unlock refused: \`locking.admin_override.allowed\` is empty, so no one
-> may force-unlock \<project/stack\>; add the actor to that list.
+> may force-unlock \<project/stack\>; add the actor's GitHub login to locking.admin_override.allowed in shared.yaml.
 
 A listed actor still passes. PR-scoped removal (`locks unlock --pr N`,
 `/reeve unlock`) is NOT admin-gated and is unaffected: it only ever touches

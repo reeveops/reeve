@@ -202,7 +202,7 @@ func locksUnlock(cmd *cobra.Command, args []string) error {
 		// decorative by default.
 		admin := cfg.Shared.Locking.AdminOverride
 		if len(admin.Allowed) == 0 {
-			return fmt.Errorf("force-unlock refused: locking.admin_override.allowed is empty, so no one may force-unlock %s/%s; add the actor to that list", parts[0], parts[1])
+			return fmt.Errorf("force-unlock refused: locking.admin_override.allowed is empty, so no one may force-unlock %s/%s; add the actor's GitHub login to locking.admin_override.allowed in shared.yaml", parts[0], parts[1])
 		}
 		if !actorAllowed(actor, admin.Allowed) {
 			return fmt.Errorf("force-unlock refused %s/%s: actor %q is not in locking.admin_override.allowed; add the actor to that list (shared.yaml locking.admin_override.allowed) and re-run", parts[0], parts[1], actor)

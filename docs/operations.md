@@ -69,6 +69,12 @@ PR-scoped removal affects only that PR's entries and does not require the admini
 An active holder is refused unless `--force` is supplied; verify the owning apply has stopped before forcing removal.
 
 Administrative `reeve locks unlock api/prod` without `--pr` can clear another PR's holder and is governed by `locking.admin_override`.
+`locking.admin_override.allowed` lists GitHub logins such as `@alice`.
+Team slugs such as `@org/sre-leads` are not expanded and match no one.
+An empty or unset list denies every force-unlock with `force-unlock refused: locking.admin_override.allowed is empty`.
+The actor comes from `--actor`, `$GITHUB_ACTOR`, or `$USER`, so the list guards against mistakes and is not authentication.
+
+Upgrading: before this release an unset list allowed anyone. Add the operators who run `reeve locks unlock <project/stack>` to the list first.
 TTL expiry can be handled on acquisition or by `reeve maintenance run` / `reeve locks reap`.
 
 The default TTL is four hours, including promoted reservations; a running apply refreshes its lease.
