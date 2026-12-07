@@ -25,5 +25,8 @@
 - [ ] Test that a missing approved-fork binding resolves no provider and performs no credentialed source fetch.
 - [ ] Test that force and break-glass cannot authorize fork apply or refresh.
 - [ ] Add user documentation for runner isolation and read-only IAM.
+- [ ] Update `docs/configuration.md` and the `AllowForkPRs` schema comment: `apply.allow_fork_prs` no longer enables fork apply.
+- [ ] Make `reeve lint` warn when `apply.allow_fork_prs` is true.
+- [ ] When archiving, replace the `## Fork PR gate` prose in `openspec/specs/core/preconditions/spec.md` with the added requirement.
 - [ ] Run `mise run check`, which includes race tests, `govulncheck`, and `gosec`.
 - [ ] Run strict OpenSpec validation.

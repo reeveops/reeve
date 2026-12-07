@@ -1,19 +1,20 @@
 # Preconditions delta
 
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Fork PR gate
+### Requirement: Fork PR apply is denied in the release candidate
 
-Fork PR apply MUST be denied unconditionally in the release candidate. A repository opt-in, `--force`, or break-glass MUST NOT enable it. A denied apply MUST be reported in the PR comment before credentials, locks, policy hooks, or engine execution.
+Fork PR apply MUST be denied unconditionally in the release candidate. `apply.allow_fork_prs: true`, `--force`, or break-glass MUST NOT enable it. A denied apply MUST be reported in the PR comment before credentials, locks, policy hooks, or engine execution.
 
-Preview credentials remain separately constrained by fork preview authorization: an executing approved fork requires a matching `trust: approved_fork` binding with validated read-only proof and an isolated worker. The RC keeps all fork previews validation-only regardless of those future prerequisites.
+Fork preview credentials are governed separately by the fork preview execution requirement.
 
 #### Scenario: Repository opts in to fork apply
 
-- **GIVEN** the repository explicitly opted in to fork apply under the previous policy
+- **GIVEN** `apply.allow_fork_prs: true` in shared configuration
 - **WHEN** a fork PR invokes apply in the RC
 - **THEN** the fork gate denies apply before credentials, locks, policy hooks, or engine execution
 - **AND** the opt-in does not enable fork mutation
+- **AND** `reeve lint` warns that `apply.allow_fork_prs` no longer has an effect
 
 #### Scenario: Repository does not opt in
 

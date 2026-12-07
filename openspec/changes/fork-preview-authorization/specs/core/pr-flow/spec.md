@@ -8,12 +8,9 @@ An unapproved fork MUST NOT acquire stack credentials or execute an IaC engine.
 A credentialed fork preview MUST require a trusted actor, the current
 API-resolved HEAD SHA, an unconsumed authorization, a capable isolated worker,
 and a matching approved-fork binding with valid read-only proof. The
-deterministic consumption receipt MUST be created only immediately before the
-first authorized side effect, after worker and binding prerequisites pass and
-before credential acquisition or engine execution. Validation-only and earlier
-blocked runs MUST NOT create a receipt or consume the authorization. Terminal
-audit MUST record the authorization intent and outcome even when no receipt
-exists.
+consumption receipt MUST be created just before the first authorized side
+effect. Runs that execute nothing MUST NOT consume the authorization, and
+their intent and outcome MUST still be audited.
 
 #### Scenario: Unapproved fork
 
