@@ -919,6 +919,7 @@ func TestClassifierRefusesUnknownCommentArgs(t *testing.T) {
 		{"flag on preview", "/reeve preview --force", "preview", "--force", "(no arguments)"},
 		{"flag on explain", "/reeve explain --all", "explain", "--all", "<project/stack> (at most one)"},
 		{"flag on ready", "/reeve ready --dry-run", "ready", "--dry-run", "(no arguments)"},
+		{"backtick and mention stripped", "/reeve apply --x`@bob", "apply", "--xbob", "--force, force, --refresh"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

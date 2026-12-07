@@ -47,7 +47,15 @@ skip() {
 # outcome (the job stays red either way); it only loses the convenience
 # reply. The token is never echoed or logged.
 refuse() {
-  refuse_reason "$1" "unknown argument \`$2\`. Accepted: $3."
+  refuse_reason "$1" "unknown argument \`$(safe_token "$2")\`. Accepted: $3."
+}
+
+# safe_token makes commenter text safe to quote in a PR comment: no backtick
+# can close the code span, no @ can mention anyone, and it stays short.
+safe_token() {
+  local tok="${1//\`/}"
+  tok="${tok//@/}"
+  printf '%s' "${tok:0:64}"
 }
 
 refuse_reason() {

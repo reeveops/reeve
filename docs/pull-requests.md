@@ -54,6 +54,22 @@ A green Actions job alone does not prove infrastructure was deployed.
 Refresh changes engine state, not infrastructure: a reported deletion means a resource already gone from the cloud is removed from state.
 Inspect the dry run first when the result is unfamiliar.
 
+Each verb accepts only the arguments below; anything else refuses the command and nothing runs.
+The bare words `force`, `dry-run`, and `all` are accepted as aliases of their flags.
+
+| Verb | Accepted arguments |
+| --- | --- |
+| `preview`, `plan`, `ready`, `help` | none |
+| `apply`, `up` | `--force`, `--refresh` |
+| `refresh` | `--dry-run`, `--all` |
+| `explain` | one `<project/stack>` |
+| `unlock` | `--force`, one `<project/stack>` |
+
+A refusal fails the job and names the argument and the accepted set, for example
+`/reeve refresh refused: unknown argument --dry-rnu. Accepted: --dry-run, dry-run, --all, all. Nothing ran.`
+The action also posts the refusal as a PR comment when its `github-token` can write issue comments (`issues: write`).
+Without that permission the refusal appears only in the job log.
+
 The default prefix is `/reeve`; bot-authored comments are ignored.
 Commands are accepted from configured associations (by default owner, member, collaborator), and the apply gates still evaluate afterward.
 
