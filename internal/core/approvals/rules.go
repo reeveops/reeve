@@ -65,7 +65,13 @@ type Rules struct {
 	// without config stays strict. Has no effect on pr_review approvals
 	// (always pinned) or when DismissOnNewCommit is off.
 	AllowUnpinnedComments bool
-	Freshness             time.Duration // 0 = no freshness requirement
+	// AllowUnpinnedCommentsSet reports that the operator set
+	// allow_unpinned_comment_approvals explicitly. On a public repository an
+	// unset (defaulted) true does not count bare approvals: anyone who can push
+	// to the head branch, including an outside contributor, could push after
+	// the approval.
+	AllowUnpinnedCommentsSet bool
+	Freshness                time.Duration // 0 = no freshness requirement
 	// CommentCommand is the pr_comment trigger phrase that traces tell users to
 	// re-post. Resolve fills it from Config.CommentCommand.
 	CommentCommand string
@@ -144,6 +150,7 @@ func Resolve(cfg Config, ref string) Rules {
 		}
 		if r.Present["allow_unpinned_comment_approvals"] {
 			out.AllowUnpinnedComments = r.Rules.AllowUnpinnedComments
+			out.AllowUnpinnedCommentsSet = true
 		}
 		if r.Present["freshness"] {
 			out.Freshness = r.Rules.Freshness
@@ -192,7 +199,11 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 				// a reviewed commit. Dismiss it unless the operator opted into
 				// accepting bare approvals as approve-and-stick.
 				if !rules.AllowUnpinnedComments {
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; this stack sets allow_unpinned_comment_approvals: false, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, rules.commentCommand(), pr.HeadSHA))
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; this rule sets allow_unpinned_comment_approvals: false, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, rules.commentCommand(), pr.HeadSHA))
+					continue
+				}
+				if !pr.RepoPrivate && !rules.AllowUnpinnedCommentsSet {
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval not pinned to a commit; on a public repository a bare approve counts only when allow_unpinned_comment_approvals: true is set explicitly, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {

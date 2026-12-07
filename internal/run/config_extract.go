@@ -120,12 +120,18 @@ func toApprovalsConfig(s *schemas.Shared) approvals.Config {
 	if s.Approvals.Default.DismissOnNewCommit == nil {
 		cfg.Default.DismissOnNewCommit = true
 	}
-	// A bare `/reeve approve` counts unless the operator locks comment
-	// approvals to a named SHA with allow_unpinned_comment_approvals: false.
-	// Pinned approvals (`/reeve approve <sha>`, PR reviews) still follow
-	// dismiss_on_new_commit either way.
+	// A bare `/reeve approve` counts on a private repository unless the
+	// operator locks comment approvals to a named SHA with
+	// allow_unpinned_comment_approvals: false. A bare approve is not tied to a
+	// commit, so it reopens the approve-then-push gap described above; on a
+	// public repository, where an outside contributor can push to the head
+	// branch, approvals.Evaluate counts it only when the setting is explicit.
+	// Pinned approvals (`/reeve approve <sha>`, PR reviews) follow
+	// dismiss_on_new_commit whatever this is set to.
 	if s.Approvals.Default.AllowUnpinnedCommentApprovals == nil {
 		cfg.Default.AllowUnpinnedComments = true
+	} else {
+		cfg.Default.AllowUnpinnedCommentsSet = true
 	}
 	// Repo-wide policy: rides on the default rule and is not overridable
 	// per stack. Off by default (safe on public repos).

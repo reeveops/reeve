@@ -1,7 +1,9 @@
 package run
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/reeveops/reeve/internal/config/schemas"
 	"github.com/reeveops/reeve/internal/core/approvals"
@@ -69,4 +71,54 @@ func TestApprovalsAllowUnpinnedCommentsStackLockdown(t *testing.T) {
 	if approvals.Resolve(cfg, "api/prod").AllowUnpinnedComments {
 		t.Fatal("api/prod sets allow_unpinned_comment_approvals: false and must require a SHA")
 	}
+}
+
+// A bare approve runs through config extraction, rule resolution and the gate
+// after a later push. HEAD has moved past the commit the reviewer saw; the
+// comment carries no SHA, so only the policy decides whether it counts.
+func TestBareCommentApprovalAfterNewCommit(t *testing.T) {
+	t.Parallel()
+	yes, no := true, false
+	tests := []struct {
+		name    string
+		set     *bool
+		private bool
+		want    bool
+		trace   string
+	}{
+		{"private repo, default", nil, true, true, ""},
+		{"private repo, locked down", &no, true, false, "this rule sets allow_unpinned_comment_approvals: false"},
+		{"public repo, default", nil, false, false, "on a public repository a bare approve counts only when allow_unpinned_comment_approvals: true is set explicitly"},
+		{"public repo, explicit true", &yes, false, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := &schemas.Shared{}
+			s.Approvals.Default.RequiredApprovals = ptrInt(1)
+			s.Approvals.Default.Approvers = []string{"bob"} // public repos ignore unlisted approvers
+			s.Approvals.Default.AllowUnpinnedCommentApprovals = tt.set
+			rules := approvals.Resolve(toApprovalsConfig(s), "api/prod")
+			pr := approvals.PR{Number: 7, HeadSHA: "pushed-after-approval", Author: "alice", RepoPrivate: tt.private}
+			bare := []approvals.Approval{{Source: approvals.SourcePRComment, Approver: "bob", SubmittedAt: time.Now()}}
+			res := approvals.Evaluate(rules, bare, pr, nil, pr.Author, time.Now())
+			if res.Satisfied != tt.want {
+				t.Fatalf("satisfied = %v, want %v; trace=%v", res.Satisfied, tt.want, res.Trace)
+			}
+			if tt.trace != "" && !traceHas(res.Trace, tt.trace) {
+				t.Fatalf("trace missing %q: %v", tt.trace, res.Trace)
+			}
+		})
+	}
+}
+
+func ptrInt(v int) *int { return &v }
+
+func traceHas(trace []string, sub string) bool {
+	for _, line := range trace {
+		if strings.Contains(line, sub) {
+			return true
+		}
+	}
+	return false
 }

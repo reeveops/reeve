@@ -2,16 +2,17 @@
 
 ## ADDED Requirements
 
-### Requirement: Bare comment approvals count by default
+### Requirement: Bare comment approvals count by default on private repositories
 
-A bare `/reeve approve` comment (no SHA) that passes `pr_comment` authorization
-MUST count toward the approval gate when `allow_unpinned_comment_approvals` is
-unset or `true`, including under `dismiss_on_new_commit`. It MUST stay valid
-after new commits, because a comment carries no authoritative commit id.
+On a private repository, a bare `/reeve approve` comment (no SHA) that passes
+`pr_comment` authorization MUST count toward the approval gate when
+`allow_unpinned_comment_approvals` is unset or `true`, including under
+`dismiss_on_new_commit`. It MUST stay valid after new commits, because a comment
+carries no authoritative commit id.
 
-#### Scenario: Bare approve with the default config
+#### Scenario: Bare approve with the default config on a private repository
 
-- **GIVEN** `pr_comment` is enabled and `allow_unpinned_comment_approvals` is unset
+- **GIVEN** a private repository, `pr_comment` enabled, and `allow_unpinned_comment_approvals` unset
 - **WHEN** an authorized non-author posts `/reeve approve`
 - **AND** a new commit is pushed afterwards
 - **THEN** the approval counts toward the gate
@@ -21,6 +22,26 @@ after new commits, because a comment carries no authoritative commit id.
 - **GIVEN** the default config
 - **WHEN** an approver posts `/reeve approve <sha>` and a new commit is then pushed
 - **THEN** the approval is dismissed as stale
+
+### Requirement: Public repositories require an explicit opt-in for bare approvals
+
+On a public repository under `dismiss_on_new_commit`, a bare comment approval
+MUST count only when the resolved rule sets `allow_unpinned_comment_approvals:
+true` explicitly. Otherwise the trace MUST say so and name the full-SHA command
+to post.
+
+#### Scenario: Bare approve on a public repository with the default config
+
+- **GIVEN** a public repository and `allow_unpinned_comment_approvals` unset
+- **WHEN** an authorized, listed non-author posts `/reeve approve`
+- **THEN** the approval does not count
+- **AND** the trace names `allow_unpinned_comment_approvals: true` and the `/reeve approve <head>` command
+
+#### Scenario: Public repository opts in
+
+- **GIVEN** a public repository and `allow_unpinned_comment_approvals: true`
+- **WHEN** an authorized, listed non-author posts `/reeve approve` and a new commit is then pushed
+- **THEN** the approval counts toward the gate
 
 ### Requirement: Stacks can require SHA-pinned comment approvals
 

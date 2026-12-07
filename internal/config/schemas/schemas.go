@@ -87,10 +87,11 @@ type ApprovalRuleYAML struct {
 	Freshness          string   `yaml:"freshness,omitempty"` // e.g. "24h"
 	// AllowUnpinnedCommentApprovals controls whether a bare `/reeve approve`
 	// (a pr_comment approval that names no SHA) counts when
-	// dismiss_on_new_commit is on. Default true: a bare approve counts and
-	// survives new commits, because reeve cannot tell which commit it approved.
-	// Set false to require `/reeve approve <full-sha>`, which is dismissed
-	// like a stale review once a new commit lands.
+	// dismiss_on_new_commit is on. Unset: a bare approve counts on a private
+	// repository and survives new commits, because reeve cannot tell which
+	// commit it approved; a public repository needs an explicit true. Set false
+	// to require `/reeve approve <full-sha>`, which is dismissed like a stale
+	// review once a new commit lands.
 	AllowUnpinnedCommentApprovals *bool `yaml:"allow_unpinned_comment_approvals,omitempty"`
 }
 
