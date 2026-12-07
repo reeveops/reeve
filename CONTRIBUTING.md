@@ -100,14 +100,32 @@ git push                              # subsequent pushes run hooks cleanly
 ## Releasing
 
 Two ways to cut a release. Both end in the same GoReleaser pipeline
-(`.github/workflows/release.yml`).
+(`.github/workflows/release.yml`), and both build and sign on the version
+tag ref, so the cosign identity always names `refs/tags/vX.Y.Z`.
 
-- **Dispatch (preferred):** run the `release` workflow from the Actions tab
-  and pick a bump (`patch`, `minor`, `major`). The workflow computes the next
-  version from the latest stable tag, pushes the tag, and releases in the
-  same run.
+- **Dispatch (preferred):** run the `release` workflow on `master` from the
+  Actions tab and pick a bump (`patch`, `minor`, `major`). This produces two
+  runs:
+  1. The run on `master` computes the next version from the latest stable
+     tag, pushes the tag, and dispatches the workflow on that tag. It does
+     not build or sign.
+  2. The run on `refs/tags/vX.Y.Z` builds, signs, and publishes.
 - **Tag push:** `git tag vX.Y.Z && git push origin vX.Y.Z`. Use this for
   prereleases (`v1.0.0-rc1`) or an exact version.
+
+A dispatch on any other branch is refused. A dispatch on an existing version
+tag runs only the release job.
+
+If the first run pushes the tag but cannot start the second run, it fails
+with the tag name. The tag exists with no release. Start the release run on
+it by hand:
+
+```bash
+gh workflow run release.yml --ref vX.Y.Z
+```
+
+Do not dispatch on `master` again: it would compute the next version and
+skip the orphaned one.
 
 The pipeline builds binaries, signs checksums with cosign, publishes the
 GitHub Release, pushes the Docker image, updates the Homebrew cask, and
