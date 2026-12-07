@@ -230,18 +230,16 @@ func writeHeader(b *strings.Builder, in PreviewInput) {
 	writePlannedCommit(b, in)
 }
 
-// writePlannedCommit names the full commit this plan is for, so an approver
-// can approve exactly this plan. The header's short SHA is for display only
-// and never counts as an approval.
+// writePlannedCommit gives approvers the exact command for this plan's
+// commit, in its own code block so GitHub offers a copy button and the
+// 40-character SHA does not stretch a prose line. The header's short SHA is
+// for display only and never counts as an approval. Without comment
+// approvals there is nothing to paste, so nothing is written.
 func writePlannedCommit(b *strings.Builder, in PreviewInput) {
-	if in.CommitSHA == "" {
+	if in.CommitSHA == "" || in.ApproveCommand == "" {
 		return
 	}
-	if in.ApproveCommand != "" {
-		fmt.Fprintf(b, "Planned commit `%s` · approve this plan with `%s %s`\n\n", in.CommitSHA, in.ApproveCommand, in.CommitSHA)
-		return
-	}
-	fmt.Fprintf(b, "Planned commit `%s`\n\n", in.CommitSHA)
+	fmt.Fprintf(b, "**Approve this plan:**\n\n```text\n%s %s\n```\n\n", in.ApproveCommand, in.CommitSHA)
 }
 
 func writeTable(b *strings.Builder, in PreviewInput, opts renderOpts) {

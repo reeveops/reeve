@@ -78,11 +78,11 @@ count only on HEAD.
 - **WHEN** the approval gate evaluates under `standard`
 - **THEN** the approval is dismissed
 
-### Requirement: Preview comments name the planned commit
+### Requirement: Preview comments give the approve command for the planned commit
 
-Each preview comment MUST show the full SHA of the commit it planned. When the
-`pr_comment` source is enabled it MUST also show the configured approve command
-followed by that SHA.
+When the `pr_comment` source is enabled, each preview comment MUST show the
+configured approve command followed by the full SHA of the commit it planned,
+in its own code block.
 
 #### Scenario: Comment approvals enabled
 

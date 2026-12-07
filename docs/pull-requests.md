@@ -216,11 +216,11 @@ stacks where that is not acceptable. On a public repository an outside
 contributor can push to the head branch, so the default there is `sha`.
 
 **`sha` and `strict_sha`.** Approve with `/reeve approve <full-sha>` or a PR
-review. Each preview comment shows the commit it planned and the command to
-paste:
+review. With comment approvals enabled, each preview comment shows the command
+for the commit it planned in a code block, so the copy button pastes it:
 
 ```text
-Planned commit `<full-sha>` · approve this plan with `/reeve approve <full-sha>`
+/reeve approve <full-sha>
 ```
 
 The short SHA in reeve's comment headers is for display and never counts. When
