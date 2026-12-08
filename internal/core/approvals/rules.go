@@ -66,7 +66,8 @@ type PR struct {
 type ApprovalBinding string
 
 const (
-	// BindingDefault is the unset value. It resolves to standard.
+	// BindingDefault is the unset value. It resolves to standard, or to sha
+	// on a fork PR, whose author can push after a plain approval.
 	BindingDefault ApprovalBinding = ""
 	// BindingStandard counts a plain `/reeve approve` and keeps approvals
 	// across commits that leave the PR's changes identical.
@@ -89,12 +90,17 @@ func ValidBinding(b ApprovalBinding) bool {
 	return false
 }
 
-// effective resolves the unset binding to standard.
-func (b ApprovalBinding) effective() ApprovalBinding {
-	if b == BindingDefault {
-		return BindingStandard
+// effective resolves the unset binding: sha on a fork PR, standard
+// otherwise. A fork author can push new code after a plain approve, so an
+// unpinned approval must not cover a fork's later pushes by default.
+func (b ApprovalBinding) effective(pr PR) ApprovalBinding {
+	if b != BindingDefault {
+		return b
 	}
-	return b
+	if pr.IsFork {
+		return BindingSHA
+	}
+	return BindingStandard
 }
 
 // Rules is the merged approvals.yaml-ish surface for a single stack.
@@ -237,12 +243,16 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 			continue
 		}
 		if rules.DismissOnNewCommit {
-			binding := rules.Binding.effective()
+			binding := rules.Binding.effective(pr)
 			if !a.Pinned {
 				// A plain `/reeve approve` is not bound to a reviewed commit,
 				// so it counts only under approval_binding: standard.
 				if binding != BindingStandard {
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval names no commit; this rule sets approval_binding: %s, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, binding, rules.commentCommand(), pr.HeadSHA))
+					why := fmt.Sprintf("this rule sets approval_binding: %s", binding)
+					if rules.Binding == BindingDefault {
+						why = "fork PRs default to approval_binding: sha"
+					}
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval names no commit; %s, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, why, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {

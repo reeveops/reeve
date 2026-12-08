@@ -6,14 +6,21 @@
 
 Each approval rule MAY set `approval_binding` to `standard`, `sha` or
 `strict_sha`. Any other value MUST fail config validation. Unset MUST resolve
-to `standard` on every repository. The binding MUST only apply while
-`dismiss_on_new_commit` is on.
+to `sha` on a fork PR and to `standard` on every other PR. The binding MUST
+only apply while `dismiss_on_new_commit` is on.
 
 #### Scenario: Unset binding counts a plain approve
 
-- **GIVEN** a private or public repository and no `approval_binding`
+- **GIVEN** a private or public repository, a PR from a branch in that repository, and no `approval_binding`
 - **WHEN** an authorized, listed non-author posts a plain `/reeve approve`
 - **THEN** the approval counts
+
+#### Scenario: Unset binding on a fork PR
+
+- **GIVEN** a PR from a fork and no `approval_binding`
+- **WHEN** an authorized, listed non-author posts a plain `/reeve approve`
+- **THEN** the approval does not count
+- **AND** the trace says fork PRs default to `approval_binding: sha` and names the `/reeve approve <head>` command
 
 #### Scenario: A stack tightens the binding
 

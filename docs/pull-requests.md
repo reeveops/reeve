@@ -46,7 +46,7 @@ A green Actions job alone does not prove infrastructure was deployed.
 | `/reeve refresh --dry-run` | Preview state reconciliation without writing state. |
 | `/reeve refresh [--all]` | Reconcile state with live resources; `--all` selects all declared stacks. |
 | `/reeve explain [project/stack]` | Report approval rules, locks, and current gates without invoking an engine. |
-| `/reeve approve` | Add an approval when comment approvals are enabled. Counts under `approval_binding: standard`, the private-repository default; see [approval binding](#approval-binding). |
+| `/reeve approve` | Add an approval when comment approvals are enabled. Counts under `approval_binding: standard`, the default for PRs from the same repository; see [approval binding](#approval-binding). |
 | `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. `<sha>` must be the full 40-character HEAD SHA. |
 | `/reeve unlock [project/stack] [--force]` | Remove this PR's lock/queue entries; force is needed for its active holder. |
 | `/reeve help` | Show available commands. |
@@ -197,7 +197,7 @@ matters while `dismiss_on_new_commit` is on (the default).
 
 | `approval_binding` | Plain `/reeve approve` | Approval after a master merge | Approval after the PR's own changes change |
 | --- | --- | --- | --- |
-| `standard` (default) | Counts | Kept | Dismissed; a plain approve is kept |
+| `standard` (default; fork PRs default to `sha`) | Counts | Kept | Dismissed; a plain approve is kept |
 | `sha` | Does not count | Kept | Dismissed |
 | `strict_sha` | Does not count | Dismissed | Dismissed |
 
@@ -213,6 +213,12 @@ as approved. reeve cannot tie a plain approve to a commit: a comment carries no
 commit id, and git committer timestamps are set by whoever pushes, so a commit
 can be backdated to look older than the approval. Use `sha` or `strict_sha` on
 stacks where that is not acceptable.
+
+**Fork PRs.** When `approval_binding` is unset, a fork PR uses `sha`. The fork
+author can push after a plain approve, so a plain approve does not count on a
+fork. Approve with `/reeve approve <full-sha>` or a PR review. Setting
+`approval_binding: standard` explicitly makes plain approves count on forks
+too. Fork applies are off unless `apply.allow_fork_prs: true`.
 
 **`sha` and `strict_sha`.** Approve with `/reeve approve <full-sha>` or a PR
 review. With comment approvals enabled, each preview comment shows the command
@@ -246,6 +252,8 @@ Upgrading:
   `reeve migrate-config` rewrites it. A rule that sets both keys fails to load.
 - Comment approvals that named a short SHA prefix no longer count. Approvers
   post `/reeve approve <full-sha>` once.
+- Unset `approval_binding` is `standard` on public and private repositories,
+  and `sha` on fork PRs. Set `sha` to require a SHA on every PR.
 
 > Posting `/reeve approve` also refreshes the approved-state notification
 > (Slack "ready to apply"), mirroring the `pull_request_review` path. The

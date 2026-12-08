@@ -1,7 +1,7 @@
 # Tasks
 
 - [x] 1. Replace `allow_unpinned_comment_approvals` with `approval_binding` (`standard`, `sha`, `strict_sha`) on every approval rule, with load-time validation.
-- [x] 2. Default unset to `standard`.
+- [x] 2. Default unset to `standard`, and to `sha` on fork PRs.
 - [x] 3. Fingerprint each commit's PR changes from GitHub's compare API; return no fingerprint at 300 files or more.
 - [x] 4. Keep pinned approvals on older commits whose fingerprint matches HEAD under `standard` and `sha`; dismiss on any error or mismatch.
 - [x] 5. Trace text names the binding and the command to post.
