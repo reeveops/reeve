@@ -101,6 +101,7 @@ approvals:
     approvers: ["@org/infra-reviewers"]
     codeowners: true               # honor CODEOWNERS alongside team rules
     dismiss_on_new_commit: true
+    approval_binding: standard     # standard | sha | strict_sha; see docs/pull-requests.md#approval-binding
   stacks:
     "*/prod":
       required_approvals: 2

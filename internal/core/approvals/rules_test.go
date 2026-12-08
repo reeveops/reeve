@@ -123,7 +123,7 @@ func TestEvaluateSelfApprovalIgnored(t *testing.T) {
 func TestEvaluateCommentApprovalShortSHAIgnored(t *testing.T) {
 	head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // 40 chars
 	pr := PR{Number: 7, HeadSHA: head, Author: "alice"}
-	rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true}
+	rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: BindingSHA}
 
 	// A prefix of HEAD must not count, and the refusal must say why and how
 	// to fix it.
@@ -147,8 +147,40 @@ func TestEvaluateCommentApprovalShortSHAIgnored(t *testing.T) {
 	if res.Satisfied {
 		t.Fatal("a stale 40-char approval must not satisfy the gate")
 	}
-	if !traceContains(res.Trace, "dismissed bob (approval on bbbbbbb, HEAD is aaaaaaa)") {
+	if !traceContains(res.Trace, "dismissed bob (approval on bbbbbbb, HEAD is aaaaaaa with different PR changes)") {
 		t.Fatalf("trace must dismiss a stale 40-char approval with both SHAs: %v", res.Trace)
+	}
+}
+
+// TestEvaluateNoteApprovalIsSkippedWithReason pins the rendering contract for
+// source-authored refusals: an approval carrying a user-facing note neither
+// counts nor disappears silently. The pr_comment source uses this for edited
+// approval comments: the comment that existed before the edit no longer
+// describes what the commenter agreed to.
+func TestEvaluateNoteApprovalIsSkippedWithReason(t *testing.T) {
+	head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	pr := PR{Number: 7, HeadSHA: head, Author: "alice"}
+	rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true}
+	note := fmt.Sprintf("Approval by @bob ignored: the comment was edited after posting. Post a new `/reeve approve %s` comment.", head)
+	list := []Approval{{Source: SourcePRComment, Approver: "bob", Note: note}}
+
+	res := Evaluate(rules, list, pr, nil, pr.Author, evalNow)
+	if res.Satisfied {
+		t.Fatal("an ignored (noted) approval must not satisfy the gate")
+	}
+	if !traceContains(res.Trace, note) {
+		t.Fatalf("trace must carry the source's refusal verbatim: %v", res.Trace)
+	}
+
+	// Self-approval and dismissal rules do not mask the note: the note is the
+	// authoritative reason and is emitted before any counted/dismissed logic.
+	list = []Approval{{Source: SourcePRComment, Approver: "alice", Note: note}}
+	res = Evaluate(rules, list, pr, nil, pr.Author, evalNow)
+	if res.Satisfied {
+		t.Fatal("an ignored (noted) approval must not satisfy the gate, even for the author")
+	}
+	if !traceContains(res.Trace, note) {
+		t.Fatalf("trace must carry the note even when the commenter is the author: %v", res.Trace)
 	}
 }
 
@@ -463,7 +495,7 @@ func TestEvaluateRefusalsNameFullSHAAndConfiguredCommand(t *testing.T) {
 	head := "cccccccccccccccccccccccccccccccccccccccc"
 	pr := PR{Number: 7, HeadSHA: head, Author: "alice"}
 	cfg := Config{
-		Default: Rules{RequiredApprovals: 1, DismissOnNewCommit: true},
+		Default: Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: BindingSHA},
 		Sources: []SourceConfig{{Type: SourcePRComment, Enabled: true, Command: "/ops approve"}},
 	}
 	rules := Resolve(cfg, "api/prod")
@@ -499,6 +531,55 @@ func TestEvaluateRefusalsNameFullSHAAndConfiguredCommand(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("trace missing %q: %v", tt.want, res.Trace)
+			}
+		})
+	}
+}
+
+func TestEvaluateNotedApprovalNeverSatisfiesCodeowners(t *testing.T) {
+	t.Parallel()
+	pr := PR{Number: 7, HeadSHA: "sha1", RepoPrivate: true}
+	co := map[string][]string{"internal/core/render": {"frontend-team"}}
+	noted := Approval{Source: SourcePRComment, Approver: "frontend-team", CommitSHA: "sha1", Pinned: true, Note: "edited"}
+	res := Evaluate(Rules{Codeowners: true}, []Approval{noted}, pr, co, "dave", evalNow)
+	if res.Satisfied {
+		t.Fatalf("an approval carrying a Note must not satisfy CODEOWNERS: %+v", res)
+	}
+}
+
+// Under approval_binding: standard a plain approve counts, so a comment that
+// names a value that is not a full SHA is treated as a plain approve. Under
+// sha and strict_sha it stays refused. This keeps v0.8.0 default
+// configurations working.
+func TestEvaluateShortSHACommentsByBinding(t *testing.T) {
+	t.Parallel()
+	head := "dddddddddddddddddddddddddddddddddddddddd"
+	shortSHA := Approval{Source: SourcePRComment, Approver: "bob", CommitSHA: head[:7], Pinned: true, SubmittedAt: evalNow}
+	tests := []struct {
+		name     string
+		binding  ApprovalBinding
+		fork     bool
+		approval Approval
+		want     bool
+		trace    string
+	}{
+		{name: "default counts a short SHA", binding: BindingDefault, approval: shortSHA, want: true, trace: "treated as a plain approve"},
+		{name: "standard counts a short SHA", binding: BindingStandard, approval: shortSHA, want: true, trace: "treated as a plain approve"},
+		{name: "sha refuses a short SHA", binding: BindingSHA, approval: shortSHA, want: false, trace: "is not the full SHA of HEAD"},
+		{name: "strict_sha refuses a short SHA", binding: BindingStrictSHA, approval: shortSHA, want: false, trace: "is not the full SHA of HEAD"},
+		{name: "fork default refuses a short SHA", binding: BindingDefault, fork: true, approval: shortSHA, want: false, trace: "is not the full SHA of HEAD"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pr := PR{Number: 7, HeadSHA: head, Author: "alice", RepoPrivate: true, IsFork: tt.fork}
+			rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: tt.binding}
+			res := Evaluate(rules, []Approval{tt.approval}, pr, nil, pr.Author, evalNow)
+			if res.Satisfied != tt.want {
+				t.Fatalf("satisfied = %v, want %v; trace=%v", res.Satisfied, tt.want, res.Trace)
+			}
+			if !traceContains(res.Trace, tt.trace) {
+				t.Fatalf("trace missing %q: %v", tt.trace, res.Trace)
 			}
 		})
 	}

@@ -80,7 +80,8 @@ func TestApplySizeLimit_DropsFullPlan(t *testing.T) {
 func TestApplyPreviewGatesRender(t *testing.T) {
 	// Preview comment with a blocked stack carrying a gate trace.
 	in := PreviewInput{
-		Op: "preview", RunNumber: 2, CommitSHA: "1234567",
+		Op: "preview", RunNumber: 2, CommitSHA: "1234567890abcdef1234567890abcdef12345678",
+		ApproveCommand: "/reeve approve",
 		Stacks: []summary.StackSummary{
 			{
 				Project: "api", Stack: "prod", Env: "prod",
