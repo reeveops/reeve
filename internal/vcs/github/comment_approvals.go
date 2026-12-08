@@ -38,7 +38,7 @@ func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg 
 		return nil, err
 	}
 
-	return commentApprovals(comments, prefixes, verb, allowed, pr.HeadSHA), nil
+	return commentApprovals(comments, prefixes, verb, allowed, pr.HeadSHA, c.selfEditedComments(ctx, comments)), nil
 }
 
 // commentApprovals is the pure core of the pr_comment source: it turns issue
@@ -46,7 +46,11 @@ func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg 
 // author_association gate, and the explicit-SHA commit binding. Kept
 // side-effect-free so it can be tested without an HTTP mock. The non-author
 // rule, freshness, and dismissal are left to approvals.Evaluate.
-func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb string, allowed map[string]struct{}, headSHA string) []approvals.Approval {
+//
+// selfEdited holds the IDs of edited comments whose every edit was made by
+// the commenter (see selfEditedComments). Those count like unedited ones. Any
+// other edited approve comment is refused.
+func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb string, allowed map[string]struct{}, headSHA string, selfEdited map[int64]bool) []approvals.Approval {
 	var out []approvals.Approval
 	// One approval per commenter, keeping the LATEST qualifying comment.
 	// Comments arrive oldest-first; if we kept the first, a re-approval naming
@@ -74,22 +78,17 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 		if !associationAllowed(cm.GetAuthorAssociation(), allowed) {
 			continue
 		}
-		// An edited comment can silently change reviewed intent, so it never
-		// pins a commit. approvals.Evaluate counts it as a plain approve under
-		// approval_binding: standard and refuses it with Note otherwise. GitHub
-		// moves updated_at when a comment is edited; there is no API field
-		// distinguishing body edits from other metadata edits, and the safe
-		// direction is to refuse: over-refusing an editable re-post is cheap,
-		// trusting an edited approval is not. Timestamps have one-second
-		// resolution, so an edit inside the creation second is not detected.
-		if !cm.GetUpdatedAt().IsZero() && !cm.GetUpdatedAt().Time.Equal(cm.GetCreatedAt().Time) {
+		// Edited comments count only when the commenter made every edit. Anyone
+		// with write access can edit another user's comment, so an edit by
+		// someone else could turn an unrelated comment into an approval in the
+		// commenter's name. The REST payload does not name the editor, so
+		// selfEditedComments checks GitHub's edit history and fails closed.
+		if commentEdited(cm) && !selfEdited[cm.GetID()] {
 			ap := approvals.Approval{
-				Source:      approvals.SourcePRComment,
-				Approver:    login,
-				SubmittedAt: cm.GetCreatedAt().Time,
-				Edited:      true,
-				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting. Post a new `%s %s %s` comment.",
-					login, prefixes[0], verb, headSHA),
+				Source:   approvals.SourcePRComment,
+				Approver: login,
+				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting, and reeve could not confirm @%s made every edit. Post a new `%s %s %s` comment.",
+					login, login, prefixes[0], verb, headSHA),
 			}
 			if i, ok := idx[login]; ok {
 				out[i] = ap // the latest state of the comment supersedes

@@ -34,11 +34,6 @@ type Approval struct {
 	// trace verbatim - nothing an approval source refuses may disappear
 	// silently from the PR the user is looking at.
 	Note string
-	// Edited marks a comment approval whose comment was edited after
-	// posting. Under approval_binding: standard it counts as a plain
-	// approve, which counts there anyway; under sha and strict_sha the edit
-	// could have swapped the SHA, so Note refuses it.
-	Edited bool
 }
 
 // Source is a pluggable approval backend (v1: pr_review, pr_comment).
@@ -239,13 +234,6 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 	effective := make([]Approval, 0, len(approvals))
 	var stale []string
 	for _, a := range approvals {
-		if a.Edited && (!rules.DismissOnNewCommit || rules.Binding.effective(pr) == BindingStandard) {
-			// A plain approve counts here, so an edited approve comment
-			// counts as one: the edit cannot change what a plain approve
-			// covers.
-			res.Trace = append(res.Trace, fmt.Sprintf("counted %s (comment edited after posting; counted as a plain approve)", a.Approver))
-			a.Note, a.CommitSHA, a.Pinned = "", "", false
-		}
 		if a.Note != "" {
 			// The source refused this approval itself and authored the
 			// reason (what was refused, which rule, the failing value, the
@@ -268,20 +256,19 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {
-				// A pr_comment approval bound to anything but a full SHA does
-				// not count: the commenter named a short prefix or a typo.
-				// Prefixes of the current HEAD used to rebind to HEAD
-				// silently, which let a pre-planted 7-character prefix
-				// approve a future commit (committer timestamps are
-				// attacker-settable, so prefixes can be ground). State what
-				// was refused, the failing value, and the next step.
+				// Under sha and strict_sha, a pr_comment approval that names a
+				// value that is not 40 characters does not count: the
+				// commenter named a short prefix or a typo. A prefix can be
+				// ground and planted before the commit it names exists, so it
+				// never pins a commit. Under standard a plain approve counts,
+				// so the value is dropped and the approval is treated as one.
 				shortComment := a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA)
 				switch {
 				case shortComment && binding == BindingStandard:
 					// A plain approve counts under standard, so a comment
 					// naming a short prefix counts as one: the prefix pins
 					// nothing, and dropping it leaves a plain approve.
-					res.Trace = append(res.Trace, fmt.Sprintf("counted %s (`%s` is not a full SHA; counted as a plain approve under approval_binding: standard)", a.Approver, a.CommitSHA))
+					res.Trace = append(res.Trace, fmt.Sprintf("%s named `%s`, which is not a full SHA: treated as a plain approve under approval_binding: standard", a.Approver, a.CommitSHA))
 				case shortComment:
 					res.Trace = append(res.Trace, fmt.Sprintf("Approval by @%s ignored: `%s` is not the full SHA of HEAD `%s`. Re-approve with `%s %s`.", a.Approver, a.CommitSHA, pr.HeadSHA, rules.commentCommand(), pr.HeadSHA))
 					continue

@@ -13,4 +13,5 @@
 - [x] 11. Add `--approval-binding` to every command that evaluates or explains approvals, and print the resolved binding in `reeve rules explain`.
 - [x] 12. Return `config.ErrUnknownApprovalBinding` and `config.ErrApprovalBindingConflict`; tests assert on them.
 - [x] 13. Write design.md.
-- [x] 14. Under `standard`, count short-SHA and edited comment approvals as plain approves; refuse both under `sha` and `strict_sha`.
+- [x] 14. Under `standard`, count short-SHA comment approvals as plain approves. Refuse them under `sha` and `strict_sha`.
+- [x] 15. Count an edited approve comment only when GitHub's edit history shows the commenter made every edit.

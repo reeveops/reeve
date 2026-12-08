@@ -1,7 +1,11 @@
 package github
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +50,7 @@ func TestCommentApprovals_AuthorizedNonBotCounts(t *testing.T) {
 	comments := []*gh.IssueComment{
 		issueComment("reviewer", "MEMBER", "/reeve approve", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("want 1 approval, got %d (%+v)", len(out), out)
 	}
@@ -66,7 +70,7 @@ func TestCommentApprovals_ExplicitSHAPinsToHead(t *testing.T) {
 		// Full 40-character HEAD SHA in upper case, with trailing chatter.
 		issueComment("reviewer", "MEMBER", "/reeve approve "+strings.ToUpper(headSHA)+" looks good", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("want 1 approval, got %+v", out)
 	}
@@ -88,7 +92,7 @@ func TestCommentApprovals_ShortPrefixDoesNotPin(t *testing.T) {
 		// 7-char prefix of HEAD, mixed case, with trailing chatter.
 		issueComment("reviewer", "MEMBER", "/reeve approve "+headSHA[:7]+" looks good", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("want 1 approval (bound to the literal prefix, dismissed downstream), got %+v", out)
 	}
@@ -105,7 +109,7 @@ func TestCommentApprovals_ExplicitStaleSHAPinnedButNotHead(t *testing.T) {
 	comments := []*gh.IssueComment{
 		issueComment("reviewer", "MEMBER", "/reeve approve deadbeefdeadbeef", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("want 1 approval, got %+v", out)
 	}
@@ -125,7 +129,7 @@ func TestCommentApprovals_ShortNonMatchingSHANotHead(t *testing.T) {
 		// the literal token, which cannot equal HEAD.
 		issueComment("reviewer", "MEMBER", "/reeve approve zzz", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 || !out[0].Pinned || out[0].CommitSHA == headSHA {
 		t.Fatalf("short non-matching SHA must be pinned and not HEAD, got %+v", out)
 	}
@@ -141,7 +145,7 @@ func TestCommentApprovals_EditedApprovalComments(t *testing.T) {
 	base := time.Unix(2000, 0)
 	edited := time.Unix(2600, 0)
 	head := headSHA
-	note := fmt.Sprintf("Approval by @reviewer ignored: the comment was edited after posting. Post a new `/reeve approve %s` comment.", head)
+	note := fmt.Sprintf("Approval by @reviewer ignored: the comment was edited after posting, and reeve could not confirm @reviewer made every edit. Post a new `/reeve approve %s` comment.", head)
 
 	cases := []struct {
 		name      string
@@ -163,10 +167,14 @@ func TestCommentApprovals_EditedApprovalComments(t *testing.T) {
 			issueComment("reviewer", "MEMBER", "/reeve approve "+head, "User", base),
 			editedIssueComment("reviewer", "MEMBER", "/reeve approve "+head, "User", time.Unix(3000, 0), edited),
 		}, false, []string{note}},
+		{"self-edited approval counts", []*gh.IssueComment{
+			withID(editedIssueComment("reviewer", "MEMBER", "/reeve approve "+head, "User", base, edited), 42),
+		}, true, nil},
 	}
+	selfEdited := map[int64]bool{42: true}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			out := commentApprovals(c.comments, prefixes, verb, allowed, head)
+			out := commentApprovals(c.comments, prefixes, verb, allowed, head, selfEdited)
 			var counted int
 			for _, ap := range out {
 				if ap.Note == "" {
@@ -207,7 +215,7 @@ func TestCommentApprovals_UnauthorizedAssociationRejected(t *testing.T) {
 		issueComment("outsider", "NONE", "/reeve approve", "User", time.Unix(2000, 0)),
 		issueComment("drive-by", "CONTRIBUTOR", "@acme-bot approve", "User", time.Unix(2001, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 0 {
 		t.Fatalf("unauthorized commenters must not approve, got %+v", out)
 	}
@@ -219,7 +227,7 @@ func TestCommentApprovals_BotRejected(t *testing.T) {
 		issueComment("reeve[bot]", "MEMBER", "/reeve approve", "Bot", time.Unix(2000, 0)),
 		issueComment("github-actions[bot]", "MEMBER", "/reeve approve", "User", time.Unix(2001, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 0 {
 		t.Fatalf("bot comments must not approve (self-trigger guard), got %+v", out)
 	}
@@ -233,7 +241,7 @@ func TestCommentApprovals_NonCommandIgnored(t *testing.T) {
 		issueComment("c", "MEMBER", "please /reeve approve this", "User", time.Unix(2002, 0)), // prefix not first token
 		issueComment("d", "MEMBER", "/reeve", "User", time.Unix(2003, 0)),                     // no verb
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 0 {
 		t.Fatalf("only a first-token `<prefix> approve` counts, got %+v", out)
 	}
@@ -244,7 +252,7 @@ func TestCommentApprovals_MentionPrefixAndCaseInsensitiveVerb(t *testing.T) {
 	comments := []*gh.IssueComment{
 		issueComment("m", "OWNER", "@acme-bot Approve", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("@acme-bot Approve should count, got %+v", out)
 	}
@@ -256,7 +264,7 @@ func TestCommentApprovals_DedupPerCommenter(t *testing.T) {
 		issueComment("reviewer", "MEMBER", "/reeve approve", "User", time.Unix(2000, 0)),
 		issueComment("reviewer", "MEMBER", "/reeve approve", "User", time.Unix(3000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("same commenter approving twice must yield one approval, got %+v", out)
 	}
@@ -272,7 +280,7 @@ func TestCommentApprovals_LatestCommentWinsAfterNewCommit(t *testing.T) {
 		issueComment("reviewer", "MEMBER", "/reeve approve deadbeefdeadbeef", "User", time.Unix(2000, 0)), // stale SHA
 		issueComment("reviewer", "MEMBER", "/reeve approve "+headSHA, "User", time.Unix(3000, 0)),         // current HEAD
 	}
-	out := commentApprovals(comments, prefixes, verb, allowed, headSHA)
+	out := commentApprovals(comments, prefixes, verb, allowed, headSHA, nil)
 	if len(out) != 1 {
 		t.Fatalf("want one approval, got %+v", out)
 	}
@@ -286,7 +294,7 @@ func TestCommentApprovals_EmptyAllowlistDeniesAll(t *testing.T) {
 	comments := []*gh.IssueComment{
 		issueComment("owner", "OWNER", "/reeve approve", "User", time.Unix(2000, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, map[string]struct{}{}, headSHA)
+	out := commentApprovals(comments, prefixes, verb, map[string]struct{}{}, headSHA, nil)
 	if len(out) != 0 {
 		t.Fatalf("empty allowlist must deny everything (fail closed), got %+v", out)
 	}
@@ -385,9 +393,61 @@ func TestCommentApprovals_EditedNoteUsesConfiguredCommand(t *testing.T) {
 	comments := []*gh.IssueComment{
 		editedIssueComment("reviewer", "MEMBER", "/ops ship "+headSHA, "User", time.Unix(2000, 0), time.Unix(2600, 0)),
 	}
-	out := commentApprovals(comments, prefixes, verb, normalizeAssociations(cfg.AllowedAssociations), headSHA)
+	out := commentApprovals(comments, prefixes, verb, normalizeAssociations(cfg.AllowedAssociations), headSHA, nil)
 	want := "Post a new `/ops ship " + headSHA + "` comment."
 	if len(out) != 1 || !strings.Contains(out[0].Note, want) {
 		t.Fatalf("note must name the configured command %q, got %+v", want, out)
+	}
+}
+
+func withID(c *gh.IssueComment, id int64) *gh.IssueComment {
+	c.ID = gh.Int64(id)
+	c.NodeID = gh.String(fmt.Sprintf("IC_%d", id))
+	return c
+}
+
+// selfEditedComments trusts an edited comment only when GitHub's edit history
+// shows the commenter made every edit. Anyone with write access can edit
+// another user's comment, so an edit by someone else, an unknown editor, an
+// over-long history or an API failure must all leave the comment refused.
+func TestSelfEditedComments(t *testing.T) {
+	t.Parallel()
+	base, edited := time.Unix(2000, 0), time.Unix(2600, 0)
+	comments := []*gh.IssueComment{
+		withID(editedIssueComment("reviewer", "MEMBER", "/reeve approve", "User", base, edited), 1),
+		withID(editedIssueComment("reviewer", "MEMBER", "/reeve approve", "User", base, edited), 2),
+		withID(editedIssueComment("reviewer", "MEMBER", "/reeve approve", "User", base, edited), 3),
+		withID(editedIssueComment("reviewer", "MEMBER", "/reeve approve", "User", base, edited), 4),
+		withID(issueComment("reviewer", "MEMBER", "/reeve approve", "User", base), 5),
+	}
+	const resp = `{"data":{"nodes":[
+		{"id":"IC_1","author":{"login":"reviewer"},"userContentEdits":{"totalCount":2,"nodes":[{"editor":{"login":"reviewer"}},{"editor":{"login":"reviewer"}}]}},
+		{"id":"IC_2","author":{"login":"reviewer"},"userContentEdits":{"totalCount":2,"nodes":[{"editor":{"login":"reviewer"}},{"editor":{"login":"pr-author"}}]}},
+		{"id":"IC_3","author":{"login":"reviewer"},"userContentEdits":{"totalCount":1,"nodes":[{"editor":null}]}},
+		{"id":"IC_4","author":{"login":"reviewer"},"userContentEdits":{"totalCount":101,"nodes":[{"editor":{"login":"reviewer"}}]}}
+	]}}`
+	var gotQuery string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotQuery = string(b)
+		fmt.Fprint(w, resp)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	got := newFakeClient(t, srv).selfEditedComments(context.Background(), comments)
+	if !got[1] || got[2] || got[3] || got[4] || got[5] {
+		t.Fatalf("self-edited = %v, want only comment 1", got)
+	}
+	if strings.Contains(gotQuery, "IC_5") {
+		t.Fatalf("an unedited comment must not be looked up: %s", gotQuery)
+	}
+
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusBadGateway)
+	}))
+	t.Cleanup(broken.Close)
+	if got := newFakeClient(t, broken).selfEditedComments(context.Background(), comments); len(got) != 0 {
+		t.Fatalf("an API failure must trust no edit, got %v", got)
 	}
 }

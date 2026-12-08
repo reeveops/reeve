@@ -47,7 +47,7 @@ A green Actions job alone does not prove infrastructure was deployed.
 | `/reeve refresh [--all]` | Reconcile state with live resources; `--all` selects all declared stacks. |
 | `/reeve explain [project/stack]` | Report approval rules, locks, and current gates without invoking an engine. |
 | `/reeve approve` | Add an approval when comment approvals are enabled. Counts under `approval_binding: standard`, the default for PRs from the same repository; see [approval binding](#approval-binding). |
-| `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. `<sha>` must be the full 40-character HEAD SHA to pin a commit; under `standard`, a shorter value counts as a plain approve. |
+| `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. `<sha>` must be the full 40-character HEAD SHA to pin a commit. Under `standard`, a value of any other length counts as a plain approve. |
 | `/reeve unlock [project/stack] [--force]` | Remove this PR's lock/queue entries; force is needed for its active holder. |
 | `/reeve help` | Show available commands. |
 | `/reeve breakglass "reason" apply` | Request a configured [emergency override](break-glass.md). |
@@ -186,10 +186,11 @@ only when every condition holds:
   unauthorized commenter's `/reeve approve` never counts.
 - The commenter is not a bot and is **not the PR author** (the same non-author
   rule reviews follow — an author never self-approves).
-- Under `approval_binding: sha` or `strict_sha`, the comment is **unedited**.
-  The trace for an edited approval says "the comment was edited after
-  posting" and names the command to post again. Under `standard`, an edited
-  approve comment counts as a plain approve.
+- The comment is unedited, or **every edit was made by the commenter**.
+  Anyone with write access can edit another user's comment, so reeve reads
+  GitHub's edit history and refuses a comment that someone else edited, or
+  whose history it cannot read. The trace says "the comment was edited after
+  posting" and names the command to post again.
 
 ### Approval binding
 
@@ -236,7 +237,8 @@ for the commit it planned in a code block, so the copy button pastes it:
 
 The short SHA in reeve's comment headers is for display and never pins a
 commit. Under `standard`, `/reeve approve <short-sha>` counts as a plain
-approve. Under `sha` and `strict_sha` it does not count. When
+approve. Under `sha` and `strict_sha` it does not count. These rules apply
+only while `dismiss_on_new_commit` is on. When
 an approval does not count, the `/reeve explain` trace says why and prints the
 command to post.
 
@@ -259,8 +261,10 @@ Upgrading:
   old key still loads: `true` means `standard` and `false` means `strict_sha`.
   `reeve migrate-config` rewrites it. A rule that sets both keys fails to load.
 - Under `sha` and `strict_sha`, comment approvals that name a short SHA prefix
-  or were edited after posting do not count. Under `standard`, the default,
-  both count as a plain approve, as in v0.8.0.
+  do not count. Under `standard`, the default, they count as a plain approve,
+  as in v0.8.0.
+- An approve comment that someone other than the commenter edited no longer
+  counts. A comment the commenter edited themselves still counts.
 - Unset `approval_binding` is `standard` on public and private repositories,
   and `sha` on fork PRs. Set `sha` to require a SHA on every PR.
 
