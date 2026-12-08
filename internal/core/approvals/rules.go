@@ -66,9 +66,7 @@ type PR struct {
 type ApprovalBinding string
 
 const (
-	// BindingDefault is the unset value: standard on a private repository
-	// and sha on a public one, where an outside contributor can push to the
-	// head branch after a plain approval.
+	// BindingDefault is the unset value. It resolves to standard.
 	BindingDefault ApprovalBinding = ""
 	// BindingStandard counts a plain `/reeve approve` and keeps approvals
 	// across commits that leave the PR's changes identical.
@@ -91,16 +89,12 @@ func ValidBinding(b ApprovalBinding) bool {
 	return false
 }
 
-// effective resolves the unset binding from repository visibility. A public
-// repository is the fail-closed default when visibility is unknown.
-func (b ApprovalBinding) effective(pr PR) ApprovalBinding {
-	if b != BindingDefault {
-		return b
-	}
-	if pr.RepoPrivate {
+// effective resolves the unset binding to standard.
+func (b ApprovalBinding) effective() ApprovalBinding {
+	if b == BindingDefault {
 		return BindingStandard
 	}
-	return BindingSHA
+	return b
 }
 
 // Rules is the merged approvals.yaml-ish surface for a single stack.
@@ -243,16 +237,12 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 			continue
 		}
 		if rules.DismissOnNewCommit {
-			binding := rules.Binding.effective(pr)
+			binding := rules.Binding.effective()
 			if !a.Pinned {
 				// A plain `/reeve approve` is not bound to a reviewed commit,
 				// so it counts only under approval_binding: standard.
 				if binding != BindingStandard {
-					why := fmt.Sprintf("this rule sets approval_binding: %s", binding)
-					if rules.Binding == BindingDefault {
-						why = "public repositories default to approval_binding: sha"
-					}
-					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval names no commit; %s, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, why, rules.commentCommand(), pr.HeadSHA))
+					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval names no commit; this rule sets approval_binding: %s, so re-approve naming the full SHA, e.g. `%s %s`)", a.Approver, binding, rules.commentCommand(), pr.HeadSHA))
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {

@@ -6,15 +6,14 @@
 
 Each approval rule MAY set `approval_binding` to `standard`, `sha` or
 `strict_sha`. Any other value MUST fail config validation. Unset MUST resolve
-to `standard` on a private repository and `sha` on a public one. The binding
-MUST only apply while `dismiss_on_new_commit` is on.
+to `standard` on every repository. The binding MUST only apply while
+`dismiss_on_new_commit` is on.
 
-#### Scenario: Unset binding on a public repository
+#### Scenario: Unset binding counts a plain approve
 
-- **GIVEN** a public repository and no `approval_binding`
+- **GIVEN** a private or public repository and no `approval_binding`
 - **WHEN** an authorized, listed non-author posts a plain `/reeve approve`
-- **THEN** the approval does not count
-- **AND** the trace says public repositories default to `approval_binding: sha` and names the `/reeve approve <head>` command
+- **THEN** the approval counts
 
 #### Scenario: A stack tightens the binding
 

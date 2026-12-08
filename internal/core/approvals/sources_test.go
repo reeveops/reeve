@@ -138,7 +138,7 @@ func TestEvaluateApprovalBinding(t *testing.T) {
 		{"strict_sha refuses a plain approve", BindingStrictSHA, true, plain, false, "this rule sets approval_binding: strict_sha"},
 		{"strict_sha dismisses an approval across a base merge", BindingStrictSHA, true, sameChanges, false, "approval_binding: strict_sha requires approval of HEAD"},
 		{"default on a private repo is standard", BindingDefault, true, plain, true, ""},
-		{"default on a public repo is sha", BindingDefault, false, plain, false, "public repositories default to approval_binding: sha"},
+		{"default on a public repo is standard", BindingDefault, false, plain, true, ""},
 		{"default on a public repo keeps a base merge", BindingDefault, false, sameChanges, true, "kept reviewer"},
 	}
 	for _, tt := range tests {

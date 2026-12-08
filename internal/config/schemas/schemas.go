@@ -92,7 +92,7 @@ type ApprovalRuleYAML struct {
 	//   - sha: approvals must name the commit (`/reeve approve <full-sha>`
 	//     or a review) and survive a base merge the same way.
 	//   - strict_sha: approvals must name HEAD; any new commit dismisses them.
-	// Unset is standard on a private repository and sha on a public one.
+	// Unset is standard.
 	ApprovalBinding string `yaml:"approval_binding,omitempty"`
 }
 

@@ -197,8 +197,8 @@ matters while `dismiss_on_new_commit` is on (the default).
 
 | `approval_binding` | Plain `/reeve approve` | Approval after a master merge | Approval after the PR's own changes change |
 | --- | --- | --- | --- |
-| `standard` (private-repo default) | Counts | Kept | Dismissed; a plain approve is kept |
-| `sha` (public-repo default) | Does not count | Kept | Dismissed |
+| `standard` (default) | Counts | Kept | Dismissed; a plain approve is kept |
+| `sha` | Does not count | Kept | Dismissed |
 | `strict_sha` | Does not count | Dismissed | Dismissed |
 
 An approval "after a master merge" means a PR review or `/reeve approve <full-sha>`
@@ -212,8 +212,7 @@ more), reeve dismisses the approval.
 as approved. reeve cannot tie a plain approve to a commit: a comment carries no
 commit id, and git committer timestamps are set by whoever pushes, so a commit
 can be backdated to look older than the approval. Use `sha` or `strict_sha` on
-stacks where that is not acceptable. On a public repository an outside
-contributor can push to the head branch, so the default there is `sha`.
+stacks where that is not acceptable.
 
 **`sha` and `strict_sha`.** Approve with `/reeve approve <full-sha>` or a PR
 review. With comment approvals enabled, each preview comment shows the command

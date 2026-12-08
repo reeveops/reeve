@@ -61,8 +61,8 @@ func TestPlainCommentApprovalAfterNewCommit(t *testing.T) {
 	}{
 		{"private repo, default", "", true, true, ""},
 		{"private repo, sha", "sha", true, false, "this rule sets approval_binding: sha"},
-		{"public repo, default", "", false, false, "public repositories default to approval_binding: sha"},
-		{"public repo, explicit standard", "standard", false, true, ""},
+		{"public repo, default", "", false, true, ""},
+		{"public repo, sha", "sha", false, false, "this rule sets approval_binding: sha"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

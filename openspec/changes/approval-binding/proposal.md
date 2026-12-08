@@ -21,8 +21,8 @@ show only a 7-character SHA, which never counts.
   | `sha` | Does not count | Kept |
   | `strict_sha` | Does not count | Dismissed |
 
-- Unset is `standard` on a private repository and `sha` on a public one, where
-  an outside contributor can push to the head branch after a plain approval.
+- Unset is `standard` on every repository. Teams lock down with `sha` or
+  `strict_sha`.
 - Under `standard` and `sha`, a pinned approval (PR review or
   `/reeve approve <full-sha>`) on an earlier commit still counts when that
   commit and HEAD change the same files to the same contents relative to the
