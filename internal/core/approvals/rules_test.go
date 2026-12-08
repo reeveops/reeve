@@ -123,7 +123,7 @@ func TestEvaluateSelfApprovalIgnored(t *testing.T) {
 func TestEvaluateCommentApprovalShortSHAIgnored(t *testing.T) {
 	head := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // 40 chars
 	pr := PR{Number: 7, HeadSHA: head, Author: "alice"}
-	rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true}
+	rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: BindingSHA}
 
 	// A prefix of HEAD must not count, and the refusal must say why and how
 	// to fix it.
@@ -544,5 +544,50 @@ func TestEvaluateNotedApprovalNeverSatisfiesCodeowners(t *testing.T) {
 	res := Evaluate(Rules{Codeowners: true}, []Approval{noted}, pr, co, "dave", evalNow)
 	if res.Satisfied {
 		t.Fatalf("an approval carrying a Note must not satisfy CODEOWNERS: %+v", res)
+	}
+}
+
+// Under approval_binding: standard a plain approve counts, so a comment that
+// names a short SHA, or an edited approve comment, counts as a plain approve.
+// Under sha and strict_sha both stay refused. This keeps v0.8.0 default
+// configurations working.
+func TestEvaluateShortAndEditedCommentsByBinding(t *testing.T) {
+	t.Parallel()
+	head := "dddddddddddddddddddddddddddddddddddddddd"
+	shortSHA := Approval{Source: SourcePRComment, Approver: "bob", CommitSHA: head[:7], Pinned: true, SubmittedAt: evalNow}
+	edited := Approval{Source: SourcePRComment, Approver: "bob", SubmittedAt: evalNow, Edited: true,
+		Note: "Approval by @bob ignored: the comment was edited after posting. Post a new `/reeve approve " + head + "` comment."}
+	tests := []struct {
+		name     string
+		binding  ApprovalBinding
+		fork     bool
+		approval Approval
+		want     bool
+		trace    string
+	}{
+		{name: "default counts a short SHA", binding: BindingDefault, approval: shortSHA, want: true, trace: "counted as a plain approve"},
+		{name: "standard counts a short SHA", binding: BindingStandard, approval: shortSHA, want: true, trace: "counted as a plain approve"},
+		{name: "sha refuses a short SHA", binding: BindingSHA, approval: shortSHA, want: false, trace: "is not the full SHA of HEAD"},
+		{name: "strict_sha refuses a short SHA", binding: BindingStrictSHA, approval: shortSHA, want: false, trace: "is not the full SHA of HEAD"},
+		{name: "fork default refuses a short SHA", binding: BindingDefault, fork: true, approval: shortSHA, want: false, trace: "is not the full SHA of HEAD"},
+		{name: "default counts an edited comment", binding: BindingDefault, approval: edited, want: true, trace: "comment edited after posting; counted as a plain approve"},
+		{name: "standard counts an edited comment", binding: BindingStandard, approval: edited, want: true, trace: "counted as a plain approve"},
+		{name: "sha refuses an edited comment", binding: BindingSHA, approval: edited, want: false, trace: "the comment was edited after posting"},
+		{name: "strict_sha refuses an edited comment", binding: BindingStrictSHA, approval: edited, want: false, trace: "the comment was edited after posting"},
+		{name: "fork default refuses an edited comment", binding: BindingDefault, fork: true, approval: edited, want: false, trace: "the comment was edited after posting"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pr := PR{Number: 7, HeadSHA: head, Author: "alice", RepoPrivate: true, IsFork: tt.fork}
+			rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: tt.binding}
+			res := Evaluate(rules, []Approval{tt.approval}, pr, nil, pr.Author, evalNow)
+			if res.Satisfied != tt.want {
+				t.Fatalf("satisfied = %v, want %v; trace=%v", res.Satisfied, tt.want, res.Trace)
+			}
+			if !traceContains(res.Trace, tt.trace) {
+				t.Fatalf("trace missing %q: %v", tt.trace, res.Trace)
+			}
+		})
 	}
 }

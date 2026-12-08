@@ -74,9 +74,9 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 		if !associationAllowed(cm.GetAuthorAssociation(), allowed) {
 			continue
 		}
-		// Edited comments never approve. The body the gate sees is the edited
-		// one, but the edit can silently change reviewed intent, so the
-		// approval is refused and the commenter is told to re-post. GitHub
+		// An edited comment can silently change reviewed intent, so it never
+		// pins a commit. approvals.Evaluate counts it as a plain approve under
+		// approval_binding: standard and refuses it with Note otherwise. GitHub
 		// moves updated_at when a comment is edited; there is no API field
 		// distinguishing body edits from other metadata edits, and the safe
 		// direction is to refuse: over-refusing an editable re-post is cheap,
@@ -84,8 +84,10 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 		// resolution, so an edit inside the creation second is not detected.
 		if !cm.GetUpdatedAt().IsZero() && !cm.GetUpdatedAt().Time.Equal(cm.GetCreatedAt().Time) {
 			ap := approvals.Approval{
-				Source:   approvals.SourcePRComment,
-				Approver: login,
+				Source:      approvals.SourcePRComment,
+				Approver:    login,
+				SubmittedAt: cm.GetCreatedAt().Time,
+				Edited:      true,
 				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting. Post a new `%s %s %s` comment.",
 					login, prefixes[0], verb, headSHA),
 			}

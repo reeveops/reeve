@@ -34,6 +34,11 @@ type Approval struct {
 	// trace verbatim - nothing an approval source refuses may disappear
 	// silently from the PR the user is looking at.
 	Note string
+	// Edited marks a comment approval whose comment was edited after
+	// posting. Under approval_binding: standard it counts as a plain
+	// approve, which counts there anyway; under sha and strict_sha the edit
+	// could have swapped the SHA, so Note refuses it.
+	Edited bool
 }
 
 // Source is a pluggable approval backend (v1: pr_review, pr_comment).
@@ -234,6 +239,13 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 	effective := make([]Approval, 0, len(approvals))
 	var stale []string
 	for _, a := range approvals {
+		if a.Edited && (!rules.DismissOnNewCommit || rules.Binding.effective(pr) == BindingStandard) {
+			// A plain approve counts here, so an edited approve comment
+			// counts as one: the edit cannot change what a plain approve
+			// covers.
+			res.Trace = append(res.Trace, fmt.Sprintf("counted %s (comment edited after posting; counted as a plain approve)", a.Approver))
+			a.Note, a.CommitSHA, a.Pinned = "", "", false
+		}
 		if a.Note != "" {
 			// The source refused this approval itself and authored the
 			// reason (what was refused, which rule, the failing value, the
@@ -263,11 +275,16 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 				// approve a future commit (committer timestamps are
 				// attacker-settable, so prefixes can be ground). State what
 				// was refused, the failing value, and the next step.
-				if a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA) {
+				shortComment := a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA)
+				switch {
+				case shortComment && binding == BindingStandard:
+					// A plain approve counts under standard, so a comment
+					// naming a short prefix counts as one: the prefix pins
+					// nothing, and dropping it leaves a plain approve.
+					res.Trace = append(res.Trace, fmt.Sprintf("counted %s (`%s` is not a full SHA; counted as a plain approve under approval_binding: standard)", a.Approver, a.CommitSHA))
+				case shortComment:
 					res.Trace = append(res.Trace, fmt.Sprintf("Approval by @%s ignored: `%s` is not the full SHA of HEAD `%s`. Re-approve with `%s %s`.", a.Approver, a.CommitSHA, pr.HeadSHA, rules.commentCommand(), pr.HeadSHA))
 					continue
-				}
-				switch {
 				case binding == BindingStrictSHA:
 					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval on %s, HEAD is %s; approval_binding: strict_sha requires approval of HEAD)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
 					continue

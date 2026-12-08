@@ -114,3 +114,24 @@ rule that sets both keys MUST fail config validation, naming both keys.
 - **GIVEN** a rule that sets `approval_binding: sha` and `allow_unpinned_comment_approvals: true`
 - **WHEN** reeve validates the config
 - **THEN** validation fails with an error naming both keys
+
+### Requirement: Short-SHA and edited comment approvals follow the binding
+
+Under `standard`, a comment approval that names anything but the full HEAD SHA,
+or whose comment was edited after posting, MUST count as a plain approve.
+Under `sha` and `strict_sha`, both MUST be refused, with a trace that names
+the full-SHA command to post.
+
+#### Scenario: Short SHA under the default binding
+
+- **GIVEN** a PR from a branch in the repository and no `approval_binding`
+- **WHEN** an authorized, listed non-author posts `/reeve approve abc1234`
+- **THEN** the approval counts as a plain approve
+- **AND** the trace says it counted as a plain approve
+
+#### Scenario: Edited comment under sha
+
+- **GIVEN** `approval_binding: sha`
+- **WHEN** an authorized, listed non-author edits a `/reeve approve <full-sha>` comment
+- **THEN** the approval does not count
+- **AND** the trace says the comment was edited after posting and names the command to post
