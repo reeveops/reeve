@@ -495,7 +495,7 @@ func TestEvaluateRefusalsNameFullSHAAndConfiguredCommand(t *testing.T) {
 	head := "cccccccccccccccccccccccccccccccccccccccc"
 	pr := PR{Number: 7, HeadSHA: head, Author: "alice"}
 	cfg := Config{
-		Default: Rules{RequiredApprovals: 1, DismissOnNewCommit: true},
+		Default: Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: BindingSHA},
 		Sources: []SourceConfig{{Type: SourcePRComment, Enabled: true, Command: "/ops approve"}},
 	}
 	rules := Resolve(cfg, "api/prod")

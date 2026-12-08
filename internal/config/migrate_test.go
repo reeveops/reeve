@@ -280,8 +280,8 @@ approvals:
 		"pulumi.yaml": engineYAMLMin,
 	})
 	dir := filepath.Join(root, ".reeve")
-	if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "approval_binding") {
-		t.Fatalf("the old key must be rejected with a pointer at approval_binding, got %v", err)
+	if _, err := Load(root); err != nil {
+		t.Fatalf("the old key must still load before migration: %v", err)
 	}
 	if err := NewMigrator().MigrateDirectory(dir, false); err != nil {
 		t.Fatalf("migrate: %v", err)

@@ -31,6 +31,7 @@ func newReadyCmd() *cobra.Command {
 	cmd.Flags().String("repo", "", "owner/repo (default: $GITHUB_REPOSITORY)")
 	cmd.Flags().String("token", "", "GitHub token (default: $GITHUB_TOKEN)")
 	cmd.Flags().String("root", "", "Repo root (default: cwd)")
+	addApprovalFlags(cmd)
 	_ = cmd.MarkFlagRequired("pr")
 	return cmd
 }
@@ -72,6 +73,9 @@ func runReady(cmd *cobra.Command, _ []string) error {
 	}
 	applyLogConfig(cfg.LogSettings())
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
 		return err
 	}
 

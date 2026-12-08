@@ -6,15 +6,21 @@
 
 Each approval rule MAY set `approval_binding` to `standard`, `sha` or
 `strict_sha`. Any other value MUST fail config validation. Unset MUST resolve
-to `standard` on a private repository and `sha` on a public one. The binding
-MUST only apply while `dismiss_on_new_commit` is on.
+to `sha` on a fork PR and to `standard` on every other PR. The binding MUST
+only apply while `dismiss_on_new_commit` is on.
 
-#### Scenario: Unset binding on a public repository
+#### Scenario: Unset binding counts a plain approve
 
-- **GIVEN** a public repository and no `approval_binding`
+- **GIVEN** a private or public repository, a PR from a branch in that repository, and no `approval_binding`
+- **WHEN** an authorized, listed non-author posts a plain `/reeve approve`
+- **THEN** the approval counts
+
+#### Scenario: Unset binding on a fork PR
+
+- **GIVEN** a PR from a fork and no `approval_binding`
 - **WHEN** an authorized, listed non-author posts a plain `/reeve approve`
 - **THEN** the approval does not count
-- **AND** the trace says public repositories default to `approval_binding: sha` and names the `/reeve approve <head>` command
+- **AND** the trace says fork PRs default to `approval_binding: sha` and names the `/reeve approve <head>` command
 
 #### Scenario: A stack tightens the binding
 
@@ -89,3 +95,22 @@ in its own code block.
 - **GIVEN** `pr_comment` is enabled with the default command
 - **WHEN** reeve posts a preview for commit `<sha>`
 - **THEN** the comment shows the full `<sha>` and the command `/reeve approve <sha>`
+
+### Requirement: The retired unpinned-approval key still loads
+
+A rule that sets `allow_unpinned_comment_approvals` and not `approval_binding`
+MUST load. `true` MUST resolve to `standard` and `false` to `strict_sha`. A
+rule that sets both keys MUST fail config validation, naming both keys.
+
+#### Scenario: An existing config upgrades without edits
+
+- **GIVEN** `approvals.default.allow_unpinned_comment_approvals: false` and no `approval_binding`
+- **WHEN** reeve loads the config
+- **THEN** the config loads
+- **AND** the default rule's binding is `strict_sha`
+
+#### Scenario: Both keys on one rule
+
+- **GIVEN** a rule that sets `approval_binding: sha` and `allow_unpinned_comment_approvals: true`
+- **WHEN** reeve validates the config
+- **THEN** validation fails with an error naming both keys

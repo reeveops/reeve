@@ -128,23 +128,27 @@ func TestEvaluateApprovalBinding(t *testing.T) {
 		approval Approval
 		want     bool
 		trace    string
+		fork     bool
 	}{
-		{"standard counts a plain approve", BindingStandard, false, plain, true, ""},
-		{"standard keeps an approval across a base merge", BindingStandard, true, sameChanges, true, "kept reviewer"},
-		{"standard dismisses an approval when the PR changed", BindingStandard, true, changed, false, "with different PR changes"},
-		{"sha refuses a plain approve", BindingSHA, true, plain, false, "this rule sets approval_binding: sha"},
-		{"sha keeps an approval across a base merge", BindingSHA, true, sameChanges, true, "kept reviewer"},
-		{"sha dismisses an approval when the PR changed", BindingSHA, true, changed, false, "with different PR changes"},
-		{"strict_sha refuses a plain approve", BindingStrictSHA, true, plain, false, "this rule sets approval_binding: strict_sha"},
-		{"strict_sha dismisses an approval across a base merge", BindingStrictSHA, true, sameChanges, false, "approval_binding: strict_sha requires approval of HEAD"},
-		{"default on a private repo is standard", BindingDefault, true, plain, true, ""},
-		{"default on a public repo is sha", BindingDefault, false, plain, false, "public repositories default to approval_binding: sha"},
-		{"default on a public repo keeps a base merge", BindingDefault, false, sameChanges, true, "kept reviewer"},
+		{"standard counts a plain approve", BindingStandard, false, plain, true, "", false},
+		{"standard keeps an approval across a base merge", BindingStandard, true, sameChanges, true, "kept reviewer", false},
+		{"standard dismisses an approval when the PR changed", BindingStandard, true, changed, false, "with different PR changes", false},
+		{"sha refuses a plain approve", BindingSHA, true, plain, false, "this rule sets approval_binding: sha", false},
+		{"sha keeps an approval across a base merge", BindingSHA, true, sameChanges, true, "kept reviewer", false},
+		{"sha dismisses an approval when the PR changed", BindingSHA, true, changed, false, "with different PR changes", false},
+		{"strict_sha refuses a plain approve", BindingStrictSHA, true, plain, false, "this rule sets approval_binding: strict_sha", false},
+		{"strict_sha dismisses an approval across a base merge", BindingStrictSHA, true, sameChanges, false, "approval_binding: strict_sha requires approval of HEAD", false},
+		{"default on a private repo is standard", BindingDefault, true, plain, true, "", false},
+		{"default on a public repo is standard", BindingDefault, false, plain, true, "", false},
+		{"default on a public repo keeps a base merge", BindingDefault, false, sameChanges, true, "kept reviewer", false},
+		{name: "default on a fork is sha", binding: BindingDefault, approval: plain, want: false, trace: "fork PRs default to approval_binding: sha", fork: true},
+		{name: "default on a fork keeps a base merge", binding: BindingDefault, approval: sameChanges, want: true, trace: "kept reviewer", fork: true},
+		{name: "explicit standard on a fork counts a plain approve", binding: BindingStandard, approval: plain, want: true, fork: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			pr := PR{Number: 1, HeadSHA: head, Author: "author", RepoPrivate: tt.private, SameChanges: map[string]bool{merged: true}}
+			pr := PR{Number: 1, HeadSHA: head, Author: "author", RepoPrivate: tt.private, IsFork: tt.fork, SameChanges: map[string]bool{merged: true}}
 			rules := Rules{RequiredApprovals: 1, DismissOnNewCommit: true, Binding: tt.binding, Approvers: []string{"reviewer"}}
 			res := Evaluate(rules, []Approval{tt.approval}, pr, nil, pr.Author, time.Now())
 			if res.Satisfied != tt.want {

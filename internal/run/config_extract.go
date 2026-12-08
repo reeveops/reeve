@@ -145,7 +145,7 @@ func toApprovalsConfig(s *schemas.Shared) approvals.Config {
 		if r.DismissOnNewCommit != nil {
 			present["dismiss_on_new_commit"] = true
 		}
-		if r.ApprovalBinding != "" {
+		if r.ResolvedApprovalBinding() != "" {
 			present["approval_binding"] = true
 		}
 		if r.Freshness != "" {
@@ -174,7 +174,7 @@ func toApprovalRule(r schemas.ApprovalRuleYAML, present map[string]bool) approva
 	if r.DismissOnNewCommit != nil {
 		out.DismissOnNewCommit = *r.DismissOnNewCommit
 	}
-	out.Binding = approvals.ApprovalBinding(r.ApprovalBinding)
+	out.Binding = approvals.ApprovalBinding(r.ResolvedApprovalBinding())
 	if r.Freshness != "" {
 		if d, err := time.ParseDuration(r.Freshness); err == nil {
 			out.Freshness = d
