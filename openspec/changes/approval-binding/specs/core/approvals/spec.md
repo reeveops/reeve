@@ -114,3 +114,44 @@ rule that sets both keys MUST fail config validation, naming both keys.
 - **GIVEN** a rule that sets `approval_binding: sha` and `allow_unpinned_comment_approvals: true`
 - **WHEN** reeve validates the config
 - **THEN** validation fails with an error naming both keys
+
+### Requirement: Short-SHA comment approvals follow the binding
+
+While `dismiss_on_new_commit` is on, a comment approval that names a value that
+is not 40 characters MUST count as a plain approve under `standard`. Under
+`sha` and `strict_sha` it MUST be refused, with a trace that names the
+full-SHA command to post.
+
+#### Scenario: Short SHA under the default binding
+
+- **GIVEN** a PR from a branch in the repository and no `approval_binding`
+- **WHEN** an authorized, listed non-author posts `/reeve approve abc1234`
+- **THEN** the approval counts as a plain approve
+- **AND** the trace says it was treated as a plain approve
+
+#### Scenario: Short SHA under sha
+
+- **GIVEN** `approval_binding: sha`
+- **WHEN** an authorized, listed non-author posts `/reeve approve abc1234`
+- **THEN** the approval does not count
+- **AND** the trace names the full-SHA command to post
+
+### Requirement: Edited comment approvals count only when self-edited
+
+An edited approve comment MUST count only when GitHub's edit history shows the
+commenter made every edit. A comment edited by anyone else, by an unknown
+editor, or whose history cannot be read MUST be refused, with a trace that
+names the command to post again.
+
+#### Scenario: Commenter fixes their own comment
+
+- **GIVEN** a `/reeve approve` comment that its author edited
+- **WHEN** reeve evaluates approvals
+- **THEN** the approval counts
+
+#### Scenario: PR author edits a reviewer's comment
+
+- **GIVEN** a reviewer's comment that the PR author edited into `/reeve approve`
+- **WHEN** reeve evaluates approvals
+- **THEN** the approval does not count
+- **AND** the trace says the comment was edited after posting and names the command to post

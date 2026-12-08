@@ -256,18 +256,22 @@ func Evaluate(rules Rules, approvals []Approval, pr PR, codeowners map[string][]
 					continue
 				}
 			} else if a.CommitSHA != "" && a.CommitSHA != pr.HeadSHA {
-				// A pr_comment approval bound to anything but a full SHA does
-				// not count: the commenter named a short prefix or a typo.
-				// Prefixes of the current HEAD used to rebind to HEAD
-				// silently, which let a pre-planted 7-character prefix
-				// approve a future commit (committer timestamps are
-				// attacker-settable, so prefixes can be ground). State what
-				// was refused, the failing value, and the next step.
-				if a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA) {
+				// Under sha and strict_sha, a pr_comment approval that names a
+				// value that is not 40 characters does not count: the
+				// commenter named a short prefix or a typo. A prefix can be
+				// ground and planted before the commit it names exists, so it
+				// never pins a commit. Under standard a plain approve counts,
+				// so the value is dropped and the approval is treated as one.
+				shortComment := a.Source == SourcePRComment && len(a.CommitSHA) != len(pr.HeadSHA)
+				switch {
+				case shortComment && binding == BindingStandard:
+					// A plain approve counts under standard, so a comment
+					// naming a short prefix counts as one: the prefix pins
+					// nothing, and dropping it leaves a plain approve.
+					res.Trace = append(res.Trace, fmt.Sprintf("%s named `%s`, which is not a full SHA: treated as a plain approve under approval_binding: standard", a.Approver, a.CommitSHA))
+				case shortComment:
 					res.Trace = append(res.Trace, fmt.Sprintf("Approval by @%s ignored: `%s` is not the full SHA of HEAD `%s`. Re-approve with `%s %s`.", a.Approver, a.CommitSHA, pr.HeadSHA, rules.commentCommand(), pr.HeadSHA))
 					continue
-				}
-				switch {
 				case binding == BindingStrictSHA:
 					res.Trace = append(res.Trace, fmt.Sprintf("dismissed %s (approval on %s, HEAD is %s; approval_binding: strict_sha requires approval of HEAD)", a.Approver, short(a.CommitSHA), short(pr.HeadSHA)))
 					continue
