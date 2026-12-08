@@ -301,6 +301,14 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// ErrUnknownApprovalBinding reports an approval_binding value other than
+// standard, sha or strict_sha.
+var ErrUnknownApprovalBinding = errors.New("unknown approval_binding value")
+
+// ErrApprovalBindingConflict reports a rule that sets both approval_binding
+// and the retired allow_unpinned_comment_approvals key.
+var ErrApprovalBindingConflict = errors.New("approval_binding and allow_unpinned_comment_approvals both set")
+
 // validateApprovalBindings rejects approval_binding values other than
 // standard and strict, so a typo fails at load instead of falling back to
 // the default.
@@ -310,12 +318,12 @@ func (c *Config) validateApprovalBindings() error {
 	}
 	check := func(where string, r schemas.ApprovalRuleYAML) error {
 		if r.ApprovalBinding != "" && r.AllowUnpinnedCommentApprovals != nil {
-			return fmt.Errorf("shared.yaml: %s sets both approval_binding and allow_unpinned_comment_approvals; keep approval_binding and delete the old key (or run `reeve migrate-config`)", where)
+			return fmt.Errorf("shared.yaml: %s: %w; keep approval_binding and delete the old key (or run `reeve migrate-config`)", where, ErrApprovalBindingConflict)
 		}
 		v := r.ApprovalBinding
 		if !approvals.ValidBinding(approvals.ApprovalBinding(v)) {
-			return fmt.Errorf("shared.yaml: %s.approval_binding: unknown value %q (valid: %s, %s, %s)",
-				where, v, approvals.BindingStandard, approvals.BindingSHA, approvals.BindingStrictSHA)
+			return fmt.Errorf("shared.yaml: %s.approval_binding: %w %q (valid: %s, %s, %s)",
+				where, ErrUnknownApprovalBinding, v, approvals.BindingStandard, approvals.BindingSHA, approvals.BindingStrictSHA)
 		}
 		return nil
 	}

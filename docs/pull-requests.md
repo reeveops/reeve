@@ -214,6 +214,11 @@ commit id, and git committer timestamps are set by whoever pushes, so a commit
 can be backdated to look older than the approval. Use `sha` or `strict_sha` on
 stacks where that is not acceptable.
 
+Pass `--approval-binding standard|sha|strict_sha` to override
+`approvals.default.approval_binding` for one run. A stack rule that sets its
+own value still wins. `reeve rules explain <project/stack>` prints the
+resolved binding.
+
 **Fork PRs.** When `approval_binding` is unset, a fork PR uses `sha`. The fork
 author can push after a plain approve, so a plain approve does not count on a
 fork. Approve with `/reeve approve <full-sha>` or a PR review. Setting

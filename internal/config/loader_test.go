@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -488,7 +489,7 @@ approvals:
 		if tt.ok && err != nil {
 			t.Fatalf("%s must load: %v", tt.value, err)
 		}
-		if !tt.ok && (err == nil || !strings.Contains(err.Error(), "approval_binding")) {
+		if !tt.ok && !errors.Is(err, ErrUnknownApprovalBinding) {
 			t.Fatalf("%s must be rejected naming approval_binding, got %v", tt.value, err)
 		}
 	}
@@ -526,7 +527,7 @@ approvals:
 				err = cfg.Validate()
 			}
 			if !tt.ok {
-				if err == nil || !strings.Contains(err.Error(), "allow_unpinned_comment_approvals") {
+				if !errors.Is(err, ErrApprovalBindingConflict) {
 					t.Fatalf("both keys must be rejected naming the old key, got %v", err)
 				}
 				return

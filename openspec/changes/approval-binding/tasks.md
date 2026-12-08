@@ -10,3 +10,6 @@
 - [x] 8. Tests: binding matrix, per-stack resolution, plain approve through config/Resolve/Evaluate, fingerprint, gate-input carry-over, migration, validation, golden comments.
 - [x] 9. Update `docs/pull-requests.md` and `docs/configuration.md`.
 - [x] 10. Mark the commit as a breaking change so the release notes call out the looser default and the rename.
+- [x] 11. Add `--approval-binding` to every command that evaluates or explains approvals, and print the resolved binding in `reeve rules explain`.
+- [x] 12. Return `config.ErrUnknownApprovalBinding` and `config.ErrApprovalBindingConflict`; tests assert on them.
+- [x] 13. Write design.md.
