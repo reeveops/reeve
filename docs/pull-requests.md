@@ -241,9 +241,9 @@ When `dismiss_on_new_commit` is `false`, every approval counts, whatever
 
 Upgrading:
 
-- `allow_unpinned_comment_approvals` was replaced by `approval_binding`. Run
-  `reeve migrate-config`: `true` becomes `standard` and `false` becomes
-  `strict_sha`.
+- `allow_unpinned_comment_approvals` was replaced by `approval_binding`. The
+  old key still loads: `true` means `standard` and `false` means `strict_sha`.
+  `reeve migrate-config` rewrites it. A rule that sets both keys fails to load.
 - Comment approvals that named a short SHA prefix no longer count. Approvers
   post `/reeve approve <full-sha>` once.
 

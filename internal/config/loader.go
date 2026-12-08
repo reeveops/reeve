@@ -308,18 +308,22 @@ func (c *Config) validateApprovalBindings() error {
 	if c.Shared == nil {
 		return nil
 	}
-	check := func(where, v string) error {
+	check := func(where string, r schemas.ApprovalRuleYAML) error {
+		if r.ApprovalBinding != "" && r.AllowUnpinnedCommentApprovals != nil {
+			return fmt.Errorf("shared.yaml: %s sets both approval_binding and allow_unpinned_comment_approvals; keep approval_binding and delete the old key (or run `reeve migrate-config`)", where)
+		}
+		v := r.ApprovalBinding
 		if !approvals.ValidBinding(approvals.ApprovalBinding(v)) {
 			return fmt.Errorf("shared.yaml: %s.approval_binding: unknown value %q (valid: %s, %s, %s)",
 				where, v, approvals.BindingStandard, approvals.BindingSHA, approvals.BindingStrictSHA)
 		}
 		return nil
 	}
-	if err := check("approvals.default", c.Shared.Approvals.Default.ApprovalBinding); err != nil {
+	if err := check("approvals.default", c.Shared.Approvals.Default); err != nil {
 		return err
 	}
 	for pattern, r := range c.Shared.Approvals.Stacks {
-		if err := check(fmt.Sprintf("approvals.stacks[%q]", pattern), r.ApprovalBinding); err != nil {
+		if err := check(fmt.Sprintf("approvals.stacks[%q]", pattern), r); err != nil {
 			return err
 		}
 	}
@@ -436,9 +440,6 @@ func removedKeyHint(err error) string {
 		return ""
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "field allow_unpinned_comment_approvals not found") {
-		return "allow_unpinned_comment_approvals was replaced by approval_binding (true becomes standard, false becomes strict_sha) - run `reeve migrate-config` to convert the file. See docs/pull-requests.md"
-	}
 	if strings.Contains(msg, "field command not found in type schemas.ApplyConfig") {
 		return "apply.command was removed: apply now runs the engine's native apply, so there is no custom command. Delete the key. To control how apply is triggered use apply.trigger (comment|merge). See docs/configuration.md"
 	}

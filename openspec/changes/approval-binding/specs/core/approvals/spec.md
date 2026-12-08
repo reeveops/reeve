@@ -88,3 +88,22 @@ in its own code block.
 - **GIVEN** `pr_comment` is enabled with the default command
 - **WHEN** reeve posts a preview for commit `<sha>`
 - **THEN** the comment shows the full `<sha>` and the command `/reeve approve <sha>`
+
+### Requirement: The retired unpinned-approval key still loads
+
+A rule that sets `allow_unpinned_comment_approvals` and not `approval_binding`
+MUST load. `true` MUST resolve to `standard` and `false` to `strict_sha`. A
+rule that sets both keys MUST fail config validation, naming both keys.
+
+#### Scenario: An existing config upgrades without edits
+
+- **GIVEN** `approvals.default.allow_unpinned_comment_approvals: false` and no `approval_binding`
+- **WHEN** reeve loads the config
+- **THEN** the config loads
+- **AND** the default rule's binding is `strict_sha`
+
+#### Scenario: Both keys on one rule
+
+- **GIVEN** a rule that sets `approval_binding: sha` and `allow_unpinned_comment_approvals: true`
+- **WHEN** reeve validates the config
+- **THEN** validation fails with an error naming both keys

@@ -493,3 +493,50 @@ approvals:
 		}
 	}
 }
+
+// The retired allow_unpinned_comment_approvals key still loads, so an
+// existing config keeps working after upgrade. Setting both keys on one rule
+// is ambiguous and rejected.
+func TestAllowUnpinnedCommentApprovalsStillLoads(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		rule string
+		ok   bool
+		want string
+	}{
+		{"old key true", "allow_unpinned_comment_approvals: true", true, "standard"},
+		{"old key false", "allow_unpinned_comment_approvals: false", true, "strict_sha"},
+		{"new key only", "approval_binding: sha", true, "sha"},
+		{"both keys", "approval_binding: sha\n    allow_unpinned_comment_approvals: true", false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := writeReeve(t, map[string]string{
+				"shared.yaml": `version: 1
+config_type: shared
+bucket: {type: filesystem, name: x}
+approvals:
+  default:
+    ` + tt.rule + "\n",
+				"pulumi.yaml": minimalPulumi(),
+			})
+			cfg, err := Load(root)
+			if err == nil {
+				err = cfg.Validate()
+			}
+			if !tt.ok {
+				if err == nil || !strings.Contains(err.Error(), "allow_unpinned_comment_approvals") {
+					t.Fatalf("both keys must be rejected naming the old key, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("must load: %v", err)
+			}
+			if got := cfg.Shared.Approvals.Default.ResolvedApprovalBinding(); got != tt.want {
+				t.Fatalf("resolved binding = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

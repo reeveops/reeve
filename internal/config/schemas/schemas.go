@@ -94,6 +94,23 @@ type ApprovalRuleYAML struct {
 	//   - strict_sha: approvals must name HEAD; any new commit dismisses them.
 	// Unset is standard.
 	ApprovalBinding string `yaml:"approval_binding,omitempty"`
+	// AllowUnpinnedCommentApprovals is the key approval_binding replaced. It
+	// still loads so existing configs keep working: true means standard and
+	// false means strict_sha. Setting both keys on one rule is an error.
+	// `reeve migrate-config` rewrites it.
+	AllowUnpinnedCommentApprovals *bool `yaml:"allow_unpinned_comment_approvals,omitempty"`
+}
+
+// ResolvedApprovalBinding returns approval_binding, or the value the old
+// allow_unpinned_comment_approvals key maps to when only that key is set.
+func (r ApprovalRuleYAML) ResolvedApprovalBinding() string {
+	if r.ApprovalBinding != "" || r.AllowUnpinnedCommentApprovals == nil {
+		return r.ApprovalBinding
+	}
+	if *r.AllowUnpinnedCommentApprovals {
+		return "standard"
+	}
+	return "strict_sha"
 }
 
 type PreconditionsYAML struct {

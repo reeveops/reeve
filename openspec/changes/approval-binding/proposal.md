@@ -35,7 +35,8 @@ show only a 7-character SHA, which never counts.
   GitHub's copy button pastes it. It counts under every binding.
 - `reeve migrate-config` rewrites the old key: `true` becomes `standard` and
   `false` becomes `strict_sha`, which matches what `false` did. The loader
-  rejects the old key with a pointer at the command.
+  still accepts the old key with the same mapping, and rejects a rule that
+  sets both keys.
 - Unchanged: a short SHA never counts. The `pr_comment` authorization checks
   are unchanged. With `dismiss_on_new_commit: false`, every approval counts.
 
@@ -45,8 +46,8 @@ show only a 7-character SHA, which never counts.
   approve, every later push to the PR still counts as approved. Operators who
   want the previous behavior set `approval_binding: strict_sha`. The commit
   carries a `BREAKING CHANGE:` footer so release notes include it.
-- **Breaking: config key rename.** `allow_unpinned_comment_approvals` fails to
-  load until `reeve migrate-config` runs.
+- **Config key rename, not breaking.** `allow_unpinned_comment_approvals` still
+  loads as an alias. `reeve migrate-config` rewrites it.
 - Code: `internal/core/approvals` (binding, carry-over), `internal/run`
   (gate inputs, preview comment), `internal/vcs/github` (change fingerprint),
   `internal/config` (schema, validation, migration), `internal/core/render`.

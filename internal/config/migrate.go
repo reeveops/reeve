@@ -42,8 +42,8 @@ func NewMigrator() *Migrator {
 // rewriteUnpinnedToApprovalBinding replaces shared.yaml's retired
 // allow_unpinned_comment_approvals (shipped in v0.6.0) with approval_binding
 // on approvals.default and every approvals.stacks entry: true becomes
-// standard and false becomes strict_sha, which matches what false did. The loader hard-errors on the old key
-// with a pointer at this command. A rule that already sets approval_binding
+// standard and false becomes strict_sha, which matches what false did. The loader still accepts the old key
+// with the same mapping. A rule that already sets approval_binding
 // is left for the loader to reject rather than guessing which value wins.
 func rewriteUnpinnedToApprovalBinding(root *yaml.Node) (bool, error) {
 	m := docMapping(root)
