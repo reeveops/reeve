@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"strings"
 
 	gh "github.com/google/go-github/v66/github"
@@ -24,9 +26,9 @@ import (
 // posted CANNOT be reconstructed from the API, because git committer timestamps
 // are attacker-settable (a pushed commit can be backdated to appear "older"
 // than the comment). So a comment approval is bound to a commit only when the
-// commenter names it explicitly: `/reeve approve <sha>`. A bare `/reeve approve`
-// is left unpinned, and approvals.Evaluate dismisses unpinned approvals whenever
-// dismiss_on_new_commit is enabled (its default).
+// commenter names it explicitly: `/reeve approve <sha>`. A plain `/reeve approve`
+// is left unpinned. Under dismiss_on_new_commit, approvals.Evaluate decides
+// whether it counts from approval_binding and repo visibility.
 func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg vcs.CommentApprovalConfig) ([]approvals.Approval, error) {
 	prefixes, verb := parseCommentTrigger(cfg)
 	allowed := normalizeAssociations(cfg.AllowedAssociations)
@@ -72,6 +74,29 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 		if !associationAllowed(cm.GetAuthorAssociation(), allowed) {
 			continue
 		}
+		// Edited comments never approve. The body the gate sees is the edited
+		// one, but the edit can silently change reviewed intent, so the
+		// approval is refused and the commenter is told to re-post. GitHub
+		// moves updated_at when a comment is edited; there is no API field
+		// distinguishing body edits from other metadata edits, and the safe
+		// direction is to refuse: over-refusing an editable re-post is cheap,
+		// trusting an edited approval is not. Timestamps have one-second
+		// resolution, so an edit inside the creation second is not detected.
+		if !cm.GetUpdatedAt().IsZero() && !cm.GetUpdatedAt().Time.Equal(cm.GetCreatedAt().Time) {
+			ap := approvals.Approval{
+				Source:   approvals.SourcePRComment,
+				Approver: login,
+				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting. Post a new `%s %s %s` comment.",
+					login, prefixes[0], verb, headSHA),
+			}
+			if i, ok := idx[login]; ok {
+				out[i] = ap // the latest state of the comment supersedes
+				continue
+			}
+			idx[login] = len(out)
+			out = append(out, ap)
+			continue
+		}
 		sha, pinned := resolveApprovedCommit(shaArg, headSHA)
 		ap := approvals.Approval{
 			Source:      approvals.SourcePRComment,
@@ -92,10 +117,10 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 
 // resolveApprovedCommit binds a comment approval to the commit it names.
 //
-// A bare `/reeve approve` (arg == "") is UNPINNED: reeve cannot know, from the
+// A plain `/reeve approve` (arg == "") is UNPINNED: reeve cannot know, from the
 // comment alone, which commit was HEAD when it was posted, so it must not be
-// trusted to identify approved code. approvals.Evaluate dismisses an unpinned
-// approval whenever dismiss_on_new_commit is enabled.
+// trusted to identify approved code. approvals.Evaluate decides whether an
+// unpinned approval counts.
 //
 // `/reeve approve <sha>` is PINNED only when <sha> is the full 40-character
 // HEAD SHA: git committer timestamps are attacker-settable, so a 7-character
@@ -151,10 +176,17 @@ func parseCommentTrigger(cfg vcs.CommentApprovalConfig) (prefixes []string, verb
 		// by default made every mention-style command notify a stranger.
 		set["/reeve"] = struct{}{}
 	}
-	for p := range set {
-		prefixes = append(prefixes, p)
+	// The command's own prefix comes first: it is the one users are told to post.
+	if len(fields) >= 1 {
+		prefixes = append(prefixes, fields[0])
+		delete(set, fields[0])
 	}
-	return prefixes, verb
+	rest := make([]string, 0, len(set))
+	for p := range set {
+		rest = append(rest, p)
+	}
+	sort.Strings(rest)
+	return append(prefixes, rest...), verb
 }
 
 // parseApproveCommand reports whether the first line of a comment body is a

@@ -46,6 +46,7 @@ A green Actions job alone does not prove infrastructure was deployed.
 | `/reeve refresh --dry-run` | Preview state reconciliation without writing state. |
 | `/reeve refresh [--all]` | Reconcile state with live resources; `--all` selects all declared stacks. |
 | `/reeve explain [project/stack]` | Report approval rules, locks, and current gates without invoking an engine. |
+| `/reeve approve` | Add an approval when comment approvals are enabled. Counts under `approval_binding: standard`, the private-repository default; see [approval binding](#approval-binding). |
 | `/reeve approve <sha>` | Add a commit-bound approval when comment approvals are enabled. `<sha>` must be the full 40-character HEAD SHA. |
 | `/reeve unlock [project/stack] [--force]` | Remove this PR's lock/queue entries; force is needed for its active holder. |
 | `/reeve help` | Show available commands. |
@@ -185,48 +186,67 @@ only when every condition holds:
   unauthorized commenter's `/reeve approve` never counts.
 - The commenter is not a bot and is **not the PR author** (the same non-author
   rule reviews follow — an author never self-approves).
+- The comment is **unedited**. The trace for an edited approval says
+  "the comment was edited after posting" and names the command to post again.
+  Post a new comment instead of editing the old one.
 
-**Commit binding under `dismiss_on_new_commit` (default on).** A PR review
-carries an authoritative commit id from GitHub, but a comment does not — and the
-SHA that was HEAD when a comment was posted *cannot* be reconstructed after the
-fact, because git committer timestamps are settable by whoever pushes (a commit
-can be backdated to appear older than an approval). So a comment approval is
-bound to a commit **only when the commenter names it**:
+### Approval binding
 
-- `/reeve approve <sha>` — pins the approval to `<sha>`, the full 40-character
-  commit SHA. A short prefix never counts. If `<sha>` is the current HEAD the approval counts; once a new
-  commit lands it no longer matches HEAD and is dismissed, exactly like a stale
-  review. Re-approve the new HEAD to satisfy the gate again.
-- Bare `/reeve approve` (no SHA) — is **unpinned**. When `dismiss_on_new_commit`
-  is on (the default) an unpinned comment approval is **dismissed** (the rule
-  trace explains why and suggests re-approving with the SHA). When
-  `dismiss_on_new_commit` is `false`, a bare `/reeve approve` counts.
+`approval_binding` sets how tightly an approval is tied to a commit. It only
+matters while `dismiss_on_new_commit` is on (the default).
 
-When a comment approval does not count, the `/reeve explain` trace prints the exact
-command to post, with the full HEAD SHA. The short SHA in reeve's comment headers is
-for display and does not count as an approval.
+| `approval_binding` | Plain `/reeve approve` | Approval after a master merge | Approval after the PR's own changes change |
+| --- | --- | --- | --- |
+| `standard` (private-repo default) | Counts | Kept | Dismissed; a plain approve is kept |
+| `sha` (public-repo default) | Does not count | Kept | Dismissed |
+| `strict_sha` | Does not count | Dismissed | Dismissed |
 
-Upgrading: comment approvals that named a short prefix no longer count. Approvers
-re-post `/reeve approve <full-sha>` once.
+An approval "after a master merge" means a PR review or `/reeve approve <full-sha>`
+on an earlier commit, where HEAD changes the same files to the same contents
+relative to the base branch. Merging or rebasing onto the base branch without
+conflicts keeps those approvals. If the merge touches a file the PR changes,
+adds any other change, or the comparison is too large to check (300 files or
+more), reeve dismisses the approval.
 
-**Opting out — `allow_unpinned_comment_approvals`.** If your team trusts its
-allowed approvers and prefers the convenience of a bare `/reeve approve`, set
-`allow_unpinned_comment_approvals: true`. Unpinned comment approvals then count
-even under `dismiss_on_new_commit` (approve-and-stick: the approval survives new
-commits). It defaults to `false` (the secure behavior above), rides on any
-approval rule so it can be scoped per pattern (e.g. loosen it on `*/dev` while
-leaving `*/prod` strict), and has no effect on `pr_review` approvals — those are
-always pinned to GitHub's authoritative commit id, and a pinned-but-stale
-approval is still dismissed.
+**`standard`.** After a plain approve, every later push to the PR still counts
+as approved. reeve cannot tie a plain approve to a commit: a comment carries no
+commit id, and git committer timestamps are set by whoever pushes, so a commit
+can be backdated to look older than the approval. Use `sha` or `strict_sha` on
+stacks where that is not acceptable. On a public repository an outside
+contributor can push to the head branch, so the default there is `sha`.
+
+**`sha` and `strict_sha`.** Approve with `/reeve approve <full-sha>` or a PR
+review. With comment approvals enabled, each preview comment shows the command
+for the commit it planned in a code block, so the copy button pastes it:
+
+```text
+/reeve approve <full-sha>
+```
+
+The short SHA in reeve's comment headers is for display and never counts. When
+an approval does not count, the `/reeve explain` trace says why and prints the
+command to post.
+
+`approval_binding` rides on any approval rule, so you can tighten only some
+stacks:
 
 ```yaml
 approvals:
-  default:
-    allow_unpinned_comment_approvals: false   # secure default
   stacks:
-    "*/dev":
-      allow_unpinned_comment_approvals: true  # bare /reeve approve is fine on dev
+    "*/prod":
+      approval_binding: strict_sha  # prod approvals must name HEAD
 ```
+
+When `dismiss_on_new_commit` is `false`, every approval counts, whatever
+`approval_binding` is set to.
+
+Upgrading:
+
+- `allow_unpinned_comment_approvals` was replaced by `approval_binding`. Run
+  `reeve migrate-config`: `true` becomes `standard` and `false` becomes
+  `strict_sha`.
+- Comment approvals that named a short SHA prefix no longer count. Approvers
+  post `/reeve approve <full-sha>` once.
 
 > Posting `/reeve approve` also refreshes the approved-state notification
 > (Slack "ready to apply"), mirroring the `pull_request_review` path. The
