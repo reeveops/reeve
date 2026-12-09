@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,6 +15,8 @@ import (
 	// pagerduty, github_issue, otel_annotation). A build wanting a subset
 	// imports individual channel packages instead.
 	_ "github.com/reeveops/reeve/internal/notify/all"
+
+	"github.com/reeveops/reeve/internal/run"
 )
 
 func main() {
@@ -24,6 +28,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := NewRootCmd().ExecuteContext(ctx); err != nil {
+		printError(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// printError writes the command's final error to the CI log in cobra's
+// "Error: ..." shape (the action's unlock arm matches on it), through the
+// redactor: an error can quote a token or a credential from config.
+func printError(w io.Writer, err error) {
+	fmt.Fprintln(w, "Error:", run.BuildRedactor(nil).Redact(err.Error()))
 }

@@ -83,11 +83,15 @@ func addPreviewFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("force", false, "Re-run even if this commit was already applied (ignore the applied-state guard)")
 }
 
-func runPreview(cmd *cobra.Command, _ []string) error {
+func runPreview(cmd *cobra.Command, _ []string) (retErr error) {
 	// Cancelled by SIGINT/SIGTERM via the root signal context (see main.go).
 	ctx := cmd.Context()
 
 	local := flagBool(cmd, "local")
+	// A failure before the preview comment is posted writes a CI log line
+	// and, in a PR run, a PR comment.
+	rep := newFailureReporter(ctx, "preview", flagInt(cmd, "pr"))
+	defer rep.report(&retErr)
 	localAuth, _ := cmd.Flags().GetStringSlice("local-auth")
 	if len(localAuth) > 0 && !local {
 		return fmt.Errorf("--local-auth only applies to --local runs")
@@ -109,12 +113,43 @@ func runPreview(cmd *cobra.Command, _ []string) error {
 	if token == "" {
 		token = os.Getenv("REEVE_GITHUB_TOKEN")
 	}
+	// The client comes before config so a config error can still be
+	// reported on the PR. Without a VCS client, Preview falls back to
+	// running EVERY declared stack (no changed-file filtering). That is only
+	// correct in --local mode, so a non-local run with missing VCS inputs
+	// must fail loudly rather than silently planning every stack.
+	var client *gh.Client
+	if !local {
+		switch {
+		case repoFull == "":
+			return fmt.Errorf("non-local preview requires --repo (or GITHUB_REPOSITORY); use --local to run all declared stacks")
+		case token == "":
+			return fmt.Errorf("non-local preview requires --token (or GITHUB_TOKEN/REEVE_GITHUB_TOKEN); use --local to run all declared stacks")
+		case pr <= 0:
+			return fmt.Errorf("non-local preview requires --pr > 0; use --local to run all declared stacks")
+		}
+		parts := strings.SplitN(repoFull, "/", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
+		}
+		rep.at(stageVCS)
+		ghStart := time.Now()
+		client, err = gh.New(ctx, token, parts[0], parts[1])
+		if err != nil {
+			return err
+		}
+		slog.Debug("github client constructed", "repo", repoFull, "ms", time.Since(ghStart).Milliseconds())
+		rep.poster = client
+	}
+
+	rep.at(stageSetup)
 	env, err := loadRunEnvWithoutStore(cmd)
 	if err != nil {
 		return err
 	}
 	cfg, root, engine, authReg := env.cfg, env.root, env.engine, env.authReg
 	engineCfg := env.engineCfg
+	rep.shared = cfg.Shared
 
 	// OTEL is NOT built here for preview: run.Preview constructs it after
 	// the pre-approval observability gate (a PR that modifies
@@ -151,40 +186,21 @@ func runPreview(cmd *cobra.Command, _ []string) error {
 		MaxParallelStacks:  maxParallel,
 	}
 
-	if !local {
-		// Without a VCS client, Preview falls back to running EVERY declared
-		// stack (no changed-file filtering). That is only correct in --local
-		// mode, so a non-local run with missing VCS inputs must fail loudly
-		// rather than silently planning every stack.
-		switch {
-		case repoFull == "":
-			return fmt.Errorf("non-local preview requires --repo (or GITHUB_REPOSITORY); use --local to run all declared stacks")
-		case token == "":
-			return fmt.Errorf("non-local preview requires --token (or GITHUB_TOKEN/REEVE_GITHUB_TOKEN); use --local to run all declared stacks")
-		case pr <= 0:
-			return fmt.Errorf("non-local preview requires --pr > 0; use --local to run all declared stacks")
-		}
-		parts := strings.SplitN(repoFull, "/", 2)
-		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
-		}
-		ghStart := time.Now()
-		client, err := gh.New(ctx, token, parts[0], parts[1])
-		if err != nil {
-			return err
-		}
-		slog.Debug("github client constructed", "repo", repoFull, "ms", time.Since(ghStart).Milliseconds())
+	if client != nil {
 		in.VCS = client
 		in.Comments = client
 	}
 
 	// A failed preview still returns its output: the PR comment and the
 	// per-stack errors were already written, and the operator needs both the
-	// rendered detail and a nonzero exit.
+	// rendered detail and a nonzero exit. A run-level failure returns no
+	// output, and the reporter writes it to both sinks.
+	rep.at(stageRun)
 	out, err := run.Preview(ctx, in)
 	if out == nil {
 		return err
 	}
+	rep.at(stageDelegated)
 
 	if local || !out.CommentPosted {
 		// Print the rendered comment to stdout so operators can review.

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -126,22 +127,31 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 				refs = append(refs, s.Ref())
 			}
 			sort.Strings(refs)
-			msg := fmt.Sprintf("unknown stack %q; valid refs: %s", in.StackFilter, strings.Join(refs, ", "))
+			red := BuildRedactor(in.Shared)
+			msg := red.Redact(fmt.Sprintf("unknown stack %q; valid refs: %s", in.StackFilter, strings.Join(refs, ", ")))
+			next := "comment `/reeve explain <project/stack>` with one of the valid refs"
+			slog.Warn("explain refused", "op", "explain", "pr", in.PRNumber, "source", "stack_filter",
+				"reason", msg, "next", next)
 			// The asker is in the PR, so the answer goes to the PR: post
 			// the error as the explain comment rather than only failing
 			// the run.
+			commented := false
 			if in.PRNumber > 0 {
-				body := render.ExplainMarker(shortSHA(commitSHA)) + "\n### 🔎 reeve · explain\n\n❌ " + msg + "\n"
+				body := render.ExplainMarker(shortSHA(commitSHA)) + "\n### 🔎 reeve · explain\n\n❌ " + msg + "\n\n**Next:** " + next + "\n"
 				if perr := in.VCS.UpsertComment(ctx, in.PRNumber, body, render.ExplainMarker(shortSHA(commitSHA))); perr != nil {
-					slog.Warn("post explain error comment failed", "err", perr)
+					slog.Warn("post explain error comment failed", "err", red.Redact(perr.Error()))
+				} else {
+					commented = true
 				}
 			}
-			return nil, fmt.Errorf("%s", msg)
+			return nil, &RefusalError{Source: "stack_filter", Next: next, Blocked: true, Reported: commented,
+				Err: fmt.Errorf("%s", msg)}
 		}
 		target = picked
 	}
 	if len(target) == 0 {
-		return nil, fmt.Errorf("this PR maps to no stacks; pass an explicit project/stack to explain one anyway")
+		return nil, refuseBlocked("stack_filter", "comment `/reeve explain <project/stack>` to explain one stack anyway",
+			errors.New("this PR maps to no stacks"))
 	}
 
 	// 2. Remaining PR-level facts, all plain reads. Explain is a diagnostic:

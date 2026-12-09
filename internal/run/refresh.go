@@ -13,6 +13,7 @@ import (
 	"github.com/reeveops/reeve/internal/config/schemas"
 	"github.com/reeveops/reeve/internal/core/discovery"
 	corelocks "github.com/reeveops/reeve/internal/core/locks"
+	"github.com/reeveops/reeve/internal/core/preconditions"
 	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/core/summary"
 	"github.com/reeveops/reeve/internal/iac"
@@ -136,10 +137,12 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 	if pr != nil {
 		forkOptIn := in.Shared != nil && in.Shared.Apply.AllowForkPRs
 		if pr.IsDraft {
-			return nil, fmt.Errorf("PR #%d is in draft - convert to ready for review before refreshing state", in.PRNumber)
+			return nil, refuseBlocked(string(preconditions.GateDraft), "mark the PR ready for review, then comment `/reeve refresh`",
+				fmt.Errorf("PR #%d is in draft - convert to ready for review before refreshing state", in.PRNumber))
 		}
 		if pr.IsFork && !forkOptIn {
-			return nil, fmt.Errorf("PR #%d is from a fork - refresh writes engine state and is denied by default; see docs/auth.md#fork-pr-policy", in.PRNumber)
+			return nil, refuseBlocked(string(preconditions.GateFork), preconditions.NextStep(preconditions.GateFork),
+				fmt.Errorf("PR #%d is from a fork - refresh writes engine state and is denied by default; see docs/auth.md#fork-pr-policy", in.PRNumber))
 		}
 		if !in.All {
 			changed, cerr := in.VCS.ListChangedFiles(ctx, in.PRNumber)

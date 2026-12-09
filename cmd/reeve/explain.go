@@ -34,10 +34,14 @@ func newExplainCmd() *cobra.Command {
 	return cmd
 }
 
-func runExplain(cmd *cobra.Command, _ []string) error {
+func runExplain(cmd *cobra.Command, _ []string) (retErr error) {
 	ctx := cmd.Context()
 
 	pr := flagInt(cmd, "pr")
+	// Every failure writes a CI log line and a PR comment with the reason
+	// and next step.
+	rep := newFailureReporter(ctx, "explain", pr)
+	defer rep.report(&retErr)
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runURL := flagStringOrEnv(cmd, "run-url", "")
 	repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
@@ -61,11 +65,22 @@ func runExplain(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
 	}
 
+	// The client comes first so a config error can still be reported on
+	// the PR.
+	rep.at(stageVCS)
+	client, err := gh.New(ctx, token, parts[0], parts[1])
+	if err != nil {
+		return err
+	}
+	rep.poster = client
+
+	rep.at(stageConfig)
 	cfg, err := config.Load(root)
 	if err != nil {
 		return err
 	}
 	applyLogConfig(cfg.LogSettings())
+	rep.shared = cfg.Shared
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -73,22 +88,20 @@ func runExplain(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	rep.at(stageBucket)
 	store, err := factory.Open(ctx, cfg.Shared.Bucket, root)
 	if err != nil {
 		return err
 	}
 
 	engineCfg := cfg.Engines[0]
+	rep.at(stageEngine)
 	engine, err := iac.New(engineCfg.Engine)
 	if err != nil {
 		return err
 	}
 
-	client, err := gh.New(ctx, token, parts[0], parts[1])
-	if err != nil {
-		return err
-	}
-
+	rep.at(stageRun)
 	out, err := run.Explain(ctx, run.ExplainInput{
 		PRNumber:        pr,
 		CommitSHA:       sha,

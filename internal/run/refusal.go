@@ -247,3 +247,11 @@ func reportApplyRefusal(ctx context.Context, in ApplyInput, runID string, tl *ap
 	}
 	tl.add(pctx, "⛔", label, reason+" — next: "+next)
 }
+
+// AlreadyReported reports whether err is a RefusalError whose refusing code
+// already wrote both the CI log line and the PR comment. Command wrappers
+// use it to avoid reporting the same refusal twice.
+func AlreadyReported(err error) bool {
+	var re *RefusalError
+	return errors.As(err, &re) && re.Reported
+}

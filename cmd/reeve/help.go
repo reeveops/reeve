@@ -26,10 +26,14 @@ func newHelpCmd() *cobra.Command {
 	return cmd
 }
 
-func runHelp(cmd *cobra.Command, _ []string) error {
+func runHelp(cmd *cobra.Command, _ []string) (retErr error) {
 	ctx := cmd.Context()
 
 	pr := flagInt(cmd, "pr")
+	// Every failure writes a CI log line and a PR comment with the reason
+	// and next step.
+	rep := newFailureReporter(ctx, "help", pr)
+	defer rep.report(&retErr)
 	repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
 	token := flagStringOrEnv(cmd, "token", "GITHUB_TOKEN")
 	if token == "" {
@@ -50,20 +54,25 @@ func runHelp(cmd *cobra.Command, _ []string) error {
 	if len(parts) != 2 {
 		return fmt.Errorf("invalid --repo %q (want owner/name)", repoFull)
 	}
+	rep.at(stageVCS)
 	client, err := gh.New(ctx, token, parts[0], parts[1])
 	if err != nil {
 		return err
 	}
+	rep.poster = client
 
+	rep.at(stageConfig)
 	cfg, err := config.Load(root)
 	if err != nil {
 		return err
 	}
 	applyLogConfig(cfg.LogSettings())
+	rep.shared = cfg.Shared
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 
+	rep.at(stageBucket)
 	store, err := factory.Open(ctx, cfg.Shared.Bucket, root)
 	if err != nil {
 		return err
@@ -73,6 +82,7 @@ func runHelp(cmd *cobra.Command, _ []string) error {
 	body := render.BuildHelpComment(cfg.Shared.Apply.AutoReady)
 
 	if pr > 0 {
+		rep.at(stageVCS)
 		if err := client.UpsertComment(ctx, pr, body, "<!-- reeve:help -->"); err != nil {
 			return fmt.Errorf("post help comment: %w", err)
 		}
