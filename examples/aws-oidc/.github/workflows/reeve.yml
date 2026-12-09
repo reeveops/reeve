@@ -17,4 +17,4 @@ jobs:
       mode: gitops
       # Prepared runner: its IAM identity grants access to the Reeve bucket.
       runner: reeve-aws
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"

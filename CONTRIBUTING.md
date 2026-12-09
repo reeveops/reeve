@@ -113,8 +113,12 @@ tag ref, so the cosign identity always names `refs/tags/vX.Y.Z`.
 - **Tag push:** `git tag vX.Y.Z && git push origin vX.Y.Z`. Use this for
   prereleases (`v1.0.0-rc1`) or an exact version.
 
+Every run starts with a `check` job that runs `mise run check`. The tag job
+and the release job both wait for it, so a red check pushes no tag and
+publishes nothing. A tag whose commit is not on `master` is refused.
+
 A dispatch on any other branch is refused. A dispatch on an existing version
-tag runs only the release job.
+tag runs only the check and release jobs.
 
 If the first run pushes the tag but cannot start the second run, it fails
 with the tag name. The tag exists with no release. Start the release run on
