@@ -340,6 +340,11 @@ func holderActive(l corelocks.Lock, pr int, runID string, now time.Time) bool {
 	if runID != "" && l.Holder.RunID != runID {
 		return false
 	}
+	// A started hold is released only on purpose (--force), whatever its
+	// lease says: the run that failed ended its lease when it recorded why.
+	if l.Holder.HoldStarted {
+		return true
+	}
 	exp, err := time.Parse(time.RFC3339, l.Holder.ExpiresAt)
 	return err == nil && now.Before(exp)
 }

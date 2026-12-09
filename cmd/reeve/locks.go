@@ -326,7 +326,7 @@ func prScopeRefusal(s *blocks.Store, ctx context.Context, pr int, stacks []strin
 	} else {
 		hint = fmt.Sprintf("reeve locks unlock --pr %d --force", pr)
 	}
-	return fmt.Sprintf("PR #%d holds lock(s) that never lapse on their own - %s. Validate the stack's real state (run `/reeve preview` or inspect the run), then clear the hold explicitly: `%s`",
+	return fmt.Sprintf("PR #%d holds lock(s) that never lapse on their own - %s. Validate the stack's real state (run `/reeve preview` or inspect the run), then clear the hold explicitly: `%s` (from the PR: re-run with --force)",
 		pr, strings.Join(parts, "; "), hint)
 }
 

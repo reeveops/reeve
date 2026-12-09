@@ -23,6 +23,8 @@ released only by that run's successful completion or an explicit unlock:
   live lease.
 - A run that stops before applying MUST NOT release a started hold. It
   ends its own lease and leaves the hold and its record in place.
+- A PR-scoped unlock without `--force` MUST refuse a started hold, whatever
+  its lease says. The refusal MUST reach the CI log and the PR comment.
 
 The engine MUST NOT start until the hold is marked persistent: if marking
 the hold fails, the apply MUST refuse before any engine call - the stack

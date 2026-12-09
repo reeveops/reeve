@@ -481,21 +481,21 @@ func TestRunDiedHoldRenderedInEverySurface(t *testing.T) {
 		}
 	}
 
-	// 3. The same removal WITHOUT --force succeeds (the lease is long
-	// expired: a dead hold may be pruned) and reports the removed state.
+	// 3. The same removal WITHOUT --force is refused: a started hold is
+	// released only on purpose, whatever its lease says. The refusal
+	// renders the run-died state and names the --force command.
 	out, err = runReeve(t, "locks", "unlock", "proj/dev", "--pr", "7", "--actor", "mallory", "--reason", "r")
-	if err != nil {
-		t.Fatalf("removal: %v\n%s", err, out)
+	if err == nil {
+		t.Fatalf("a non-forced removal must not release a started hold:\n%s", out)
 	}
-	for _, want := range runDiedWords() {
-		if !strings.Contains(out, want) {
-			t.Fatalf("the non-forced removal must report the holder's state:\nwant: %s\ngot:\n%s", want, out)
+	for _, want := range append(runDiedWords(), "--force") {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the non-forced refusal must report the holder's state and the command:\nwant: %s\ngot:\n%s", want, err.Error())
 		}
 	}
 
 	// 4. The same removal WITH --force succeeds and reports what was
-	// overridden. Seed a fresh run-died hold first (3 removed it).
-	seedRunDiedHold(t, root, s)
+	// overridden.
 	out, err = runReeve(t, "locks", "unlock", "proj/dev", "--pr", "7", "--force", "--actor", "mallory", "--reason", "r")
 	if err != nil {
 		t.Fatalf("forced removal: %v\n%s", err, out)
