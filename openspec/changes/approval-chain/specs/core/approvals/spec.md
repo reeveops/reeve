@@ -12,7 +12,7 @@ The presets MUST be:
 
 - `standard`: `codeowners`, `reeve_config`, `write`
 - `reeve_config_first`: `reeve_config`, `codeowners`, `write`
-- `codeowners`: `codeowners`, `write`
+- `codeowners`: `codeowners`
 
 The sources MUST be `codeowners`, `reeve_config`, `write`, `maintain`,
 `admin`, and `associations`.
@@ -23,6 +23,14 @@ The sources MUST be `codeowners`, `reeve_config`, `write`, `maintain`,
 - **WHEN** a command is authorized
 - **THEN** the chain is `codeowners`, `reeve_config`, `write`
 - **AND** the trace says the chain is `standard` by default
+
+#### Scenario: The codeowners preset is CODEOWNERS only
+
+- **GIVEN** `approvals.chain: codeowners`
+- **AND** CODEOWNERS names no owner for the stack's changed files
+- **WHEN** a command is authorized
+- **THEN** the actor is denied for that stack
+- **AND** no write-access or association check is made
 
 #### Scenario: Custom chain
 

@@ -33,7 +33,7 @@ the ones who act on it, with repository permission only as the fallback.
   | --- | --- |
   | `standard` (default) | `codeowners`, `reeve_config`, `write` |
   | `reeve_config_first` | `reeve_config`, `codeowners`, `write` |
-  | `codeowners` | `codeowners`, `write` |
+  | `codeowners` | `codeowners` |
 
 - A custom chain is a YAML list of sources in the order to consult them,
   for example `[reeve_config, codeowners, maintain]`. A custom chain with no
