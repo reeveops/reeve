@@ -31,6 +31,7 @@ func newExplainCmd() *cobra.Command {
 	cmd.Flags().String("token", "", "GitHub token (default: $GITHUB_TOKEN)")
 	cmd.Flags().String("root", "", "Repo root (default: cwd)")
 	cmd.Flags().Bool("allow-zero-checks", false, "Treat a commit with no check runs and no statuses as passing the required-checks gate (overrides preconditions.allow_zero_checks for this run)")
+	addApprovalFlags(cmd)
 	return cmd
 }
 
@@ -67,6 +68,9 @@ func runExplain(cmd *cobra.Command, _ []string) error {
 	}
 	applyLogConfig(cfg.LogSettings())
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
 		return err
 	}
 

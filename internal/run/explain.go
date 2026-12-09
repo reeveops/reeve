@@ -214,7 +214,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 		rules.TeamMembers = teamMembers
 		approvalsRes := approvals.Evaluate(rules, rawApprovals, approvals.PR{
 			Number: in.PRNumber, HeadSHA: gi.ApprovalPR.HeadSHA, Author: pr.Author,
-			RepoPrivate: pr.RepoPrivate,
+			RepoPrivate: pr.RepoPrivate, IsFork: pr.IsFork, SameChanges: gi.ApprovalPR.SameChanges,
 		}, coResolved, pr.Author, now)
 
 		inFreeze := false

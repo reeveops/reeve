@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"strings"
 
 	gh "github.com/google/go-github/v66/github"
@@ -24,9 +26,9 @@ import (
 // posted CANNOT be reconstructed from the API, because git committer timestamps
 // are attacker-settable (a pushed commit can be backdated to appear "older"
 // than the comment). So a comment approval is bound to a commit only when the
-// commenter names it explicitly: `/reeve approve <sha>`. A bare `/reeve approve`
-// is left unpinned, and approvals.Evaluate dismisses unpinned approvals whenever
-// dismiss_on_new_commit is enabled (its default).
+// commenter names it explicitly: `/reeve approve <sha>`. A plain `/reeve approve`
+// is left unpinned. Under dismiss_on_new_commit, approvals.Evaluate decides
+// whether it counts from approval_binding and repo visibility.
 func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg vcs.CommentApprovalConfig) ([]approvals.Approval, error) {
 	prefixes, verb := parseCommentTrigger(cfg)
 	allowed := normalizeAssociations(cfg.AllowedAssociations)
@@ -36,7 +38,7 @@ func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg 
 		return nil, err
 	}
 
-	return commentApprovals(comments, prefixes, verb, allowed, pr.HeadSHA), nil
+	return commentApprovals(comments, prefixes, verb, allowed, pr.HeadSHA, c.selfEditedComments(ctx, comments)), nil
 }
 
 // commentApprovals is the pure core of the pr_comment source: it turns issue
@@ -44,7 +46,11 @@ func (c *Client) ListCommentApprovals(ctx context.Context, pr approvals.PR, cfg 
 // author_association gate, and the explicit-SHA commit binding. Kept
 // side-effect-free so it can be tested without an HTTP mock. The non-author
 // rule, freshness, and dismissal are left to approvals.Evaluate.
-func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb string, allowed map[string]struct{}, headSHA string) []approvals.Approval {
+//
+// selfEdited holds the IDs of edited comments whose every edit was made by
+// the commenter (see selfEditedComments). Those count like unedited ones. Any
+// other edited approve comment is refused.
+func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb string, allowed map[string]struct{}, headSHA string, selfEdited map[int64]bool) []approvals.Approval {
 	var out []approvals.Approval
 	// One approval per commenter, keeping the LATEST qualifying comment.
 	// Comments arrive oldest-first; if we kept the first, a re-approval naming
@@ -72,6 +78,26 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 		if !associationAllowed(cm.GetAuthorAssociation(), allowed) {
 			continue
 		}
+		// Edited comments count only when the commenter made every edit. Anyone
+		// with write access can edit another user's comment, so an edit by
+		// someone else could turn an unrelated comment into an approval in the
+		// commenter's name. The REST payload does not name the editor, so
+		// selfEditedComments checks GitHub's edit history and fails closed.
+		if commentEdited(cm) && !selfEdited[cm.GetID()] {
+			ap := approvals.Approval{
+				Source:   approvals.SourcePRComment,
+				Approver: login,
+				Note: fmt.Sprintf("Approval by @%s ignored: the comment was edited after posting, and reeve could not confirm @%s made every edit. Post a new `%s %s %s` comment.",
+					login, login, prefixes[0], verb, headSHA),
+			}
+			if i, ok := idx[login]; ok {
+				out[i] = ap // the latest state of the comment supersedes
+				continue
+			}
+			idx[login] = len(out)
+			out = append(out, ap)
+			continue
+		}
 		sha, pinned := resolveApprovedCommit(shaArg, headSHA)
 		ap := approvals.Approval{
 			Source:      approvals.SourcePRComment,
@@ -90,26 +116,26 @@ func commentApprovals(comments []*gh.IssueComment, prefixes []string, verb strin
 	return out
 }
 
-// minShortSHA is the shortest commit prefix accepted in `/reeve approve <sha>`.
-// Matches git's conventional abbreviated-SHA length and stops a 1-2 character
-// argument from matching HEAD by accident.
-const minShortSHA = 7
-
 // resolveApprovedCommit binds a comment approval to the commit it names.
 //
-// A bare `/reeve approve` (arg == "") is UNPINNED: reeve cannot know, from the
+// A plain `/reeve approve` (arg == "") is UNPINNED: reeve cannot know, from the
 // comment alone, which commit was HEAD when it was posted, so it must not be
-// trusted to identify approved code. approvals.Evaluate dismisses an unpinned
-// approval whenever dismiss_on_new_commit is enabled.
+// trusted to identify approved code. approvals.Evaluate decides whether an
+// unpinned approval counts.
 //
-// `/reeve approve <sha>` is PINNED: if <sha> is a prefix (>= minShortSHA chars)
-// of the current HEAD it binds to the full HEAD SHA and counts; otherwise it
-// binds to the literal <sha>, which never equals HEAD and is dismissed as stale.
+// `/reeve approve <sha>` is PINNED only when <sha> is the full 40-character
+// HEAD SHA: git committer timestamps are attacker-settable, so a 7-character
+// prefix can be ground for ~2^28 work and planted before the commit it names
+// exists - accepting prefixes let an approval written for commit X silently
+// bind to a future malicious HEAD that merely shares the prefix. Any other
+// argument binds to the literal <sha>, which never equals HEAD and is
+// dismissed as stale: "Approval by @user ignored: `<arg>` is not the full
+// 40-character SHA of HEAD. Re-approve with `/reeve approve <head>`."
 func resolveApprovedCommit(arg, headSHA string) (sha string, pinned bool) {
 	if arg == "" {
 		return "", false
 	}
-	if len(arg) >= minShortSHA && strings.HasPrefix(strings.ToLower(headSHA), strings.ToLower(arg)) {
+	if len(arg) == len(headSHA) && strings.EqualFold(arg, headSHA) {
 		return headSHA, true
 	}
 	return arg, true
@@ -151,10 +177,17 @@ func parseCommentTrigger(cfg vcs.CommentApprovalConfig) (prefixes []string, verb
 		// by default made every mention-style command notify a stranger.
 		set["/reeve"] = struct{}{}
 	}
-	for p := range set {
-		prefixes = append(prefixes, p)
+	// The command's own prefix comes first: it is the one users are told to post.
+	if len(fields) >= 1 {
+		prefixes = append(prefixes, fields[0])
+		delete(set, fields[0])
 	}
-	return prefixes, verb
+	rest := make([]string, 0, len(set))
+	for p := range set {
+		rest = append(rest, p)
+	}
+	sort.Strings(rest)
+	return append(prefixes, rest...), verb
 }
 
 // parseApproveCommand reports whether the first line of a comment body is a

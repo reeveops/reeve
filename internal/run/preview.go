@@ -387,6 +387,9 @@ func Preview(ctx context.Context, in PreviewInput) (*PreviewOutput, error) {
 		Notice:      notice,
 		Style:       commentStyleFor(in.Shared),
 	}
+	if appCfg.PRCommentEnabled() {
+		previewIn.ApproveCommand = appCfg.CommentCommand()
+	}
 	body, trim := render.PreviewTrimmed(previewIn)
 	if err := writeManifest(ctx, in.Blob, in.PRNumber, runID, summaries, in.CommitSHA); err != nil {
 		outcome = "failed"

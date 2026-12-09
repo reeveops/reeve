@@ -101,6 +101,7 @@ approvals:
     approvers: ["@org/infra-reviewers"]
     codeowners: true               # honor CODEOWNERS alongside team rules
     dismiss_on_new_commit: true
+    approval_binding: standard     # standard | sha | strict_sha; see docs/pull-requests.md#approval-binding
   stacks:
     "*/prod":
       required_approvals: 2
@@ -752,6 +753,7 @@ skipped when `observability.yaml` changed — see
 ## Preview freshness
 
 `preconditions.preview_freshness` defaults to `4h`; the literal string `"0"` disables the age gate.
+A manifest dated more than two minutes ahead of the runner clock is skipped, and a newer `/reeve preview` replaces it.
 See [preview freshness](pull-requests.md#preview-freshness) for its relationship to branch state and saved plans.
 
 ## Plan locking

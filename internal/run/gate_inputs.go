@@ -22,6 +22,14 @@ type gateInputVCS interface {
 	FetchCodeowners(ctx context.Context) (string, error)
 }
 
+// prChangeFingerprinter is optional: a VCS that can fingerprint a commit's
+// PR changes lets an approval on an earlier commit cover HEAD when the
+// changes are identical (a base merge). Without it every approval on an
+// older commit is dismissed, as before.
+type prChangeFingerprinter interface {
+	PRChangeFingerprint(ctx context.Context, base, head string) (string, error)
+}
+
 // gateInputs is everything the preconditions gates need that has to be read
 // from the VCS, gathered once.
 //
@@ -138,6 +146,7 @@ func gatherGateInputs(
 		slog.Debug("comment approvals fetched", "count", len(commentApprovals))
 	}
 	g.RawApprovals = approvals.MergeApprovals(reviewApprovals, commentApprovals)
+	g.ApprovalPR.SameChanges = sameChangeCommits(ctx, v, pr.BaseRef, g.ApprovalPR.HeadSHA, g.RawApprovals)
 	// Log the SHA approvals were actually matched against, not the one the
 	// runner checked out - they differ when CI builds a merge commit, and
 	// that difference is the whole point of dismiss_on_new_commit.
@@ -155,6 +164,46 @@ func gatherGateInputs(
 		g.Codeowners = codeowners.Resolve(codeowners.Parse(strings.NewReader(coContent)), changed)
 	}
 	return g, nil
+}
+
+// sameChangeCommits returns the approved commits whose PR changes match
+// HEAD's. Only full-SHA pinned approvals on older commits are checked. Any
+// error or incomplete comparison leaves the commit out, which dismisses its
+// approvals: a commit is kept only when the match is proven.
+func sameChangeCommits(ctx context.Context, v gateInputVCS, base, head string, raw []approvals.Approval) map[string]bool {
+	fp, ok := v.(prChangeFingerprinter)
+	if !ok || base == "" || head == "" {
+		return nil
+	}
+	var candidates []string
+	seen := map[string]bool{}
+	for _, a := range raw {
+		if !a.Pinned || a.CommitSHA == head || len(a.CommitSHA) != len(head) || seen[a.CommitSHA] {
+			continue
+		}
+		seen[a.CommitSHA] = true
+		candidates = append(candidates, a.CommitSHA)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	headFP, err := fp.PRChangeFingerprint(ctx, base, head)
+	if err != nil || headFP == "" {
+		slog.Warn("cannot compare PR changes at HEAD; approvals on older commits are dismissed", "head", head, "err", err)
+		return nil
+	}
+	out := map[string]bool{}
+	for _, sha := range candidates {
+		got, err := fp.PRChangeFingerprint(ctx, base, sha)
+		if err != nil {
+			slog.Warn("cannot compare PR changes for an approved commit; its approvals are dismissed", "commit", sha, "err", err)
+			continue
+		}
+		if got != "" && got == headFP {
+			out[sha] = true
+		}
+	}
+	return out
 }
 
 // codeownerApprovers flattens resolved CODEOWNERS into a rule whose

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 
 	gh "github.com/google/go-github/v66/github"
@@ -356,6 +357,33 @@ func (c *Client) CompareBranches(ctx context.Context, base, head string) (int, e
 	}
 	// BehindBy: commits base has that head doesn't.
 	return cmp.GetBehindBy(), nil
+}
+
+// maxCompareFiles is the most changed files GitHub's compare API returns
+// for one comparison. A comparison at the cap may be truncated, so its
+// fingerprint cannot prove anything.
+const maxCompareFiles = 300
+
+// PRChangeFingerprint summarizes what head changes relative to its merge
+// base with base: every changed path with its status, previous path and
+// blob SHA, sorted. Two commits with the same fingerprint make the same PR
+// changes, so an approval of one covers the other. It returns "" (and no
+// error) when the comparison is too large to be complete; callers treat ""
+// as "cannot prove a match".
+func (c *Client) PRChangeFingerprint(ctx context.Context, base, head string) (string, error) {
+	cmp, _, err := c.gh.Repositories.CompareCommits(ctx, c.owner, c.repo, base, head, &gh.ListOptions{PerPage: 1})
+	if err != nil {
+		return "", err
+	}
+	if len(cmp.Files) >= maxCompareFiles {
+		return "", nil
+	}
+	lines := make([]string, 0, len(cmp.Files))
+	for _, f := range cmp.Files {
+		lines = append(lines, strings.Join([]string{f.GetStatus(), f.GetFilename(), f.GetPreviousFilename(), f.GetSHA()}, "\t"))
+	}
+	sort.Strings(lines)
+	return strings.Join(lines, "\n"), nil
 }
 
 // FetchCodeowners returns the raw CODEOWNERS file contents from the

@@ -3,6 +3,12 @@
 
 **1 stack changed**
 
+**Approve this plan:**
+
+```text
+/reeve approve 1234567890abcdef1234567890abcdef12345678
+```
+
 | Stack | Env | ➕ Add | 🔄 Change | ➖ Delete | 🔁 Replace | Status |
 |---|---|---|---|---|---|---|
 | api/prod | prod | 1 | 0 | 0 | 0 | ✅ planned |

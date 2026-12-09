@@ -81,6 +81,27 @@ type GitHubWorkflowOptions struct {
 	NeedsOIDC    bool
 }
 
+// Scaffolded engine versions, pinned so the previewed engine is the applied one.
+// TestPinnedVersionsMatchDocs keeps them equal to docs/github-actions.md.
+const (
+	PinnedPulumiVersion    = "3.279.0"
+	PinnedTerraformVersion = "1.17.3"
+	PinnedOpenTofuVersion  = "1.13.11"
+)
+
+// PinnedVersionInput names the engine-version input a scaffolded caller
+// sets for the given engine.
+func PinnedVersionInput(engine string) string {
+	switch engine {
+	case "terraform":
+		return "terraform_version: " + PinnedTerraformVersion
+	case "tofu":
+		return "opentofu_version: " + PinnedOpenTofuVersion
+	default:
+		return "pulumi_version: " + PinnedPulumiVersion
+	}
+}
+
 // RenderGitHubWorkflow produces the GitOps caller for the public reusable
 // workflow. Ref must be a full commit SHA so generated CI never follows a
 // moving branch or tag.
@@ -96,13 +117,7 @@ func RenderGitHubWorkflow(opts GitHubWorkflowOptions) ([]byte, error) {
 		return nil, fmt.Errorf("workflow ref must be a full 40-character commit SHA")
 	}
 
-	versionInput := "pulumi_version: latest"
-	switch engine {
-	case "terraform":
-		versionInput = "terraform_version: latest"
-	case "tofu":
-		versionInput = "opentofu_version: latest"
-	}
+	versionInput := PinnedVersionInput(engine)
 
 	pullRequestTypes := "opened, reopened, synchronize, ready_for_review"
 	if opts.ApplyTrigger == "merge" {
