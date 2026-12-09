@@ -174,6 +174,20 @@ type BreakGlassYAML struct {
 	// prioritize late-night availability; set true when you would rather
 	// fail closed than allow same-PR self-authorization.
 	RejectSelfAuthorization *bool `yaml:"reject_self_authorization,omitempty"`
+	// Justification tunes the checks on the break-glass justification.
+	// Absent keeps the defaults: at least 10 characters, no banned phrases.
+	Justification BreakGlassJustificationYAML `yaml:"justification,omitempty"`
+}
+
+// BreakGlassJustificationYAML is `break_glass.justification`.
+type BreakGlassJustificationYAML struct {
+	// MinLength is the minimum character count after trimming whitespace.
+	// nil defaults to 10; 0 disables the length check (an empty
+	// justification is still refused); negative fails validation.
+	MinLength *int `yaml:"min_length,omitempty"`
+	// Banned is opt-in: `default` for the documented example list, or a
+	// list of phrases refused as a whole justification.
+	Banned BannedJustifications `yaml:"banned,omitempty"`
 }
 
 // BreakGlassAuthorized is the union of authorization sources - any source

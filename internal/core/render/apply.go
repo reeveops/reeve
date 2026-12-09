@@ -339,3 +339,14 @@ func sortApply(ss []summary.StackSummary, mode string) []summary.StackSummary {
 	})
 	return out
 }
+
+// BreakGlassRefusedMarker tags the comment posted when a break-glass
+// justification is refused before any run starts.
+const BreakGlassRefusedMarker = "<!-- reeve:break-glass-refused:v1 -->"
+
+// BreakGlassRefused renders the one-line PR comment for a refused
+// break-glass justification. reason is the already-redacted line the CI
+// log also carries (breakglass.JustificationError.Error()).
+func BreakGlassRefused(reason string) string {
+	return BreakGlassRefusedMarker + "\n⛔ **Break-glass refused:** " + reason + "\n"
+}

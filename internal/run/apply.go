@@ -123,9 +123,15 @@ type ApplyInput struct {
 
 // BreakGlassRequest carries the operator-supplied emergency context.
 type BreakGlassRequest struct {
-	// Justification is mandatory and non-empty; it lands verbatim in the
-	// audit record and the PR comment.
+	// Justification is mandatory and must pass the justification policy;
+	// it lands verbatim in the audit record and the PR comment.
 	Justification string
+	// MinLength, when non-nil, replaces break_glass.justification.min_length
+	// for this run (--justification-min-length).
+	MinLength *int
+	// Banned, when non-nil, replaces break_glass.justification.banned for
+	// this run (--justification-banned), already expanded from `default`.
+	Banned []string
 }
 
 // ApplyOutput bundles the artifacts from an apply run.
@@ -189,9 +195,13 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		}
 	}()
 
-	// Break-glass fail-fast: a missing justification never starts a run.
-	if in.BreakGlass != nil && strings.TrimSpace(in.BreakGlass.Justification) == "" {
-		return nil, errors.New("break-glass apply requires a non-empty justification")
+	// Break-glass fail-fast: a justification that fails the policy (empty,
+	// banned phrase, or below the minimum length) never starts a run - no
+	// PR fetch, lock, credential, or engine call.
+	if in.BreakGlass != nil {
+		if err := checkBreakGlassJustification(ctx, in, redactor); err != nil {
+			return nil, err
+		}
 	}
 
 	// Trigger-mode enforcement (the binary is the source of truth for the

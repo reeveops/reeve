@@ -58,6 +58,9 @@ break_glass:
     codeowners: true               # anyone CODEOWNERS makes an owner of a changed path
     anyone: false                  # any actor (justification + audit still apply)
   override_freeze: true            # default true; false keeps freezes binding
+  justification:
+    min_length: 10                 # default 10; 0 turns the length check off
+    banned: default                # opt-in; off when omitted
 ```
 
 - `internal_list` — explicit user logins (case-insensitive, `@` optional)
@@ -90,8 +93,8 @@ comment and runs nothing):
 /reeve breakglass "<justification>" apply --force
 ```
 
-The justification must be a **non-empty, double-quoted** string, followed
-by the verb. Typographic quotes (“ ”) from mobile keyboards are accepted.
+The justification must be a **double-quoted** string, followed by the verb,
+and must pass the [justification checks](#justification-checks). Typographic quotes (“ ”) from mobile keyboards are accepted.
 
 CLI parity:
 
@@ -99,7 +102,54 @@ CLI parity:
 reeve run apply --pr 123 --break-glass --justification "prod is down, hotfixing LB target group"
 ```
 
-An empty justification is rejected before anything runs.
+## Justification checks
+
+The justification is the one thing break-glass asks for, so reeve checks it
+before anything runs: no PR fetch, lock, credential, engine call, or audit
+entry. Write what is broken and what the change does, for example
+`"prod is down, hotfixing LB target group"`.
+
+| Check | Default | Refuses |
+| --- | --- | --- |
+| Empty | always on | an empty or whitespace-only justification |
+| Banned phrase | off | a justification that is only a banned phrase |
+| Minimum length | 10 characters | a justification shorter than `min_length` after trimming whitespace |
+
+Checks run in that order, so `"n/a"` is reported as a banned phrase, not only
+as too short. `"prod is down"` (12 characters) passes the default.
+
+```yaml
+break_glass:
+  justification:
+    min_length: 10        # 0 turns the length check off; the empty check stays
+    banned: default       # or a list: ["because", "see ticket"]
+```
+
+`banned: default` turns on the example list: `because`, `n/a`, `na`,
+`needed`, `fix`, `urgent`, `asap`. A custom list replaces it. Matching ignores
+case, surrounding whitespace, and punctuation, and compares the whole
+justification: `banned: default` refuses `"Fix."` but accepts
+`"fix the LB target group"`.
+
+The CLI flags replace the config values for one run:
+
+```
+reeve run apply --pr 123 --break-glass --justification "prod is down" \
+  --justification-min-length 10 --justification-banned default
+```
+
+A refusal fails closed and exits nonzero. The PR gets one comment and the CI
+log gets one `break-glass refused` warning (fields `rule`, `min_length`,
+`length`, `banned_phrase`, `reason`), both redacted, with the same text:
+
+> ⛔ **Break-glass refused:** the justification is 4 characters; the minimum
+> is 10. Write a real reason of at least 10 characters, then comment
+> `/reeve breakglass "<justification>" apply` again.
+
+> **Upgrading:** before this check existed, any non-empty justification was
+> accepted. With the default `min_length: 10`, a justification shorter than
+> 10 characters is now refused. Write a longer reason, or set `min_length`
+> lower (`0` restores the old behavior).
 
 ## Authorization is head-resolved (self-add by design)
 
@@ -182,7 +232,9 @@ Beyond the audit file:
 | Actor matches no source | Denied with a per-source trace; no run |
 | `vcs_bypass` / `groups` configured | "Not yet supported" / "phase 2" error; no run |
 | Malformed comment command | Helpful usage comment posted; no run |
-| Empty justification | Rejected before any lock/credential/engine call |
+| Empty justification | Refused before any lock/credential/engine call; log line and PR comment |
+| Justification below `min_length` (default 10) | Refused before any lock/credential/engine call; log line and PR comment |
+| Justification is a banned phrase (opt-in) | Refused before any lock/credential/engine call; log line and PR comment |
 
 ## Phase 2 (designed, not implemented)
 

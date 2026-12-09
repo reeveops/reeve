@@ -136,6 +136,9 @@ break_glass:                       # opt-in emergency apply; OFF when absent
     anyone: false
   override_freeze: true            # default true
   reject_self_authorization: false # default false — see "Break-glass" below
+  justification:
+    min_length: 10                 # default 10; 0 turns the length check off
+    # banned: default              # opt-in: the example list, or a list of phrases
 
 apply:
   trigger: comment                 # comment (default) | merge — see "apply.trigger" below
@@ -386,6 +389,17 @@ CODEOWNERS file) cannot authorize a break-glass apply, no matter which
 source would grant. The default keeps the flag-and-audit behavior — useful
 when a late-night responder legitimately needs to add themselves; set this
 true when you would rather fail closed than allow same-PR self-authorization.
+
+`justification:` sets the checks on the justification. Both run before any
+lock, credential, or engine call, and a refusal goes to the CI log and the PR
+comment.
+
+| Key | Default | Flag | Effect |
+| --- | --- | --- | --- |
+| `min_length` | `10` | `--justification-min-length` | Minimum characters after trimming whitespace. `0` turns the length check off; an empty justification is still refused. Negative fails at load. |
+| `banned` | off | `--justification-banned` | `default` for the example list (`because`, `n/a`, `na`, `needed`, `fix`, `urgent`, `asap`), or a list of phrases. Refuses a justification that is only a banned phrase, ignoring case, surrounding whitespace, and punctuation. |
+
+A flag, when passed, replaces the config value for that run.
 
 Full reference: [break-glass.md](break-glass.md).
 
