@@ -94,7 +94,12 @@ func (h *Holder) HoldStatus(now time.Time) string {
 	}
 	switch {
 	case h.Outcome != "":
-		status += fmt.Sprintf(", recorded outcome %q", h.Outcome)
+		if h.HoldStarted && !leaseExpired {
+			status += fmt.Sprintf(", run %s of this PR is retrying; last", h.RunID)
+		} else {
+			status += ","
+		}
+		status += fmt.Sprintf(" recorded outcome %q", h.Outcome)
 		if h.RecordedAt != "" {
 			status += fmt.Sprintf(" (recorded %s)", h.RecordedAt)
 		}
@@ -138,6 +143,13 @@ var ErrAlreadyQueued = errors.New("already queued")
 // this PR holds the lock" and back off until the holder finishes or its
 // lease expires.
 var ErrHeldBySamePR = errors.New("lock held by another run of the same PR")
+
+// ErrHoldKept is returned by Release when the caller holds a lock whose
+// apply hold has started (HoldStarted). Only a successful apply
+// (ReleaseApplied) or an explicit unlock frees a started hold. Release
+// ends the caller's lease and leaves the hold and its record in place, so
+// the PR's next run can take it over.
+var ErrHoldKept = errors.New("lock hold kept: only a successful apply or an explicit unlock releases it")
 
 // ErrNotHolder is returned by Release when the caller does not currently
 // hold the lock.
@@ -191,15 +203,35 @@ func NewLock(project, stack string, now time.Time) Lock {
 //     applicant adopts the reservation (queued runs already exited, so a
 //     promoted holder can never be a live process) - new RunID, fresh
 //     lease, Promoted cleared.
-//   - same PR + different RunID + holder actively acquired: refused with
-//     ErrHeldBySamePR while the lease is unexpired (two live runs of one
-//     PR must never apply concurrently).
+//   - same PR + different RunID + started hold (HoldStarted) whose lease
+//     has ended: the PR owns its hold, so the applicant takes it over to
+//     fix the stack - new RunID and fresh lease; HoldStarted and the
+//     recorded outcome stay until this run records its own outcome or
+//     applies successfully. The hold is never released by the takeover.
+//   - same PR + different RunID + holder with a live lease: refused with
+//     ErrHeldBySamePR (two live runs of one PR must never apply
+//     concurrently).
 func TryAcquire(l Lock, applicant Holder, ttl time.Duration, now time.Time) (Lock, bool, error) {
 	l = evictIfExpired(l, now, ttl)
 
 	// Same PR already holds.
 	if l.Holder != nil && l.Holder.PR == applicant.PR {
 		if l.Holder.RunID != applicant.RunID {
+			if l.Holder.HoldStarted && expired(l.Holder, now) {
+				// The PR's earlier run ended (outcome recorded, or the runner
+				// died and its lease ran out). The PR owns its hold: this run
+				// takes it over to fix the stack.
+				adopted := *l.Holder
+				adopted.RunID = applicant.RunID
+				adopted.Actor = applicant.Actor
+				adopted.CommitSHA = applicant.CommitSHA
+				adopted.ExpiresAt = now.Add(ttl).UTC().Format(time.RFC3339)
+				adopted.Promoted = false
+				l.Holder = &adopted
+				l.Queue = removePR(l.Queue, applicant.PR)
+				l.UpdatedAt = now.UTC().Format(time.RFC3339)
+				return l, true, nil
+			}
 			if !l.Holder.Promoted {
 				// A started hold is never expiry-freeable, so this refusal
 				// lasts until the run releases or an explicit unlock -
@@ -291,6 +323,28 @@ func Release(l Lock, pr int, runID string, ttl time.Duration, now time.Time) (Lo
 			return l, nil
 		}
 		return l, ErrNotHolder
+	}
+	if l.Holder.HoldStarted {
+		// A started hold is released only on purpose. End this run's lease
+		// so the PR's next run can take the hold over; keep the hold.
+		kept := *l.Holder
+		kept.ExpiresAt = now.UTC().Format(time.RFC3339)
+		l.Holder = &kept
+		l.UpdatedAt = now.UTC().Format(time.RFC3339)
+		return l, ErrHoldKept
+	}
+	l.Holder = nil
+	l = promoteNext(l, now, promoteTTL(ttl))
+	l.UpdatedAt = now.UTC().Format(time.RFC3339)
+	return l, nil
+}
+
+// ReleaseApplied frees the lock after the holder's apply succeeded. It is
+// the only release that frees a started hold (besides an explicit unlock).
+// Only the current holder (pr AND runID) can call it.
+func ReleaseApplied(l Lock, pr int, runID string, ttl time.Duration, now time.Time) (Lock, error) {
+	if l.Holder == nil || l.Holder.PR != pr || l.Holder.RunID != runID {
+		return Release(l, pr, runID, ttl, now)
 	}
 	l.Holder = nil
 	l = promoteNext(l, now, promoteTTL(ttl))

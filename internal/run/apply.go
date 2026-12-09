@@ -604,12 +604,11 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 				}
 			}
 			ss.Status = summary.StatusBlocked
-			// The same PR's earlier run holds its own lock: name the recorded
-			// reason, and the exact command that clears it once the stack's
-			// real state is validated.
+			// Another run of this PR is live on the stack (its lease has not
+			// ended). Once it ends, this PR's next run takes the lock over.
 			ss.Error = fmt.Sprintf(
-				"another run of PR #%d (%s) holds the lock for %s and the hold is not released by itself: %s. Validate the stack's real state (run `/reeve preview` or inspect the run), then clear the hold explicitly: `/reeve unlock %s --force`.",
-				in.PRNumber, holderRun, s.Ref(), reason, s.Ref())
+				"another run of PR #%d (%s) is running on %s now: %s. Next: wait for it to finish, then re-run `/reeve apply`; this PR keeps the lock.",
+				in.PRNumber, holderRun, s.Ref(), reason)
 			anyBlocked = true
 			slog.Info("lock held by concurrent run of same PR",
 				"stack", s.Ref(), "pr", in.PRNumber, "holder_run", holderRun, "this_run", runID)
@@ -990,7 +989,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		} else {
 			ss.Status = summary.StatusPlanned
 		}
-		releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "stack apply complete")
+		releaseAppliedOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl)
 		summaries = append(summaries, ss)
 	}
 
@@ -1278,7 +1277,7 @@ func lockHoldDetail(stack string, pr int, runID, outcome, runURL, auditKey strin
 	if auditKey != "" {
 		detail += fmt.Sprintf("\n- Audit record: `%s`", auditKey)
 	}
-	detail += fmt.Sprintf("\n\nThe apply failed; the resources may be partially applied. `/reeve unlock %s --force` clears the hold after the state has been verified.", stack)
+	detail += fmt.Sprintf("\n\nThe apply failed; the resources may be partially applied. This PR keeps the lock: fix the change and run `/reeve apply` again. Only a successful apply or `/reeve unlock %s --force` releases it.", stack)
 	return detail
 }
 
@@ -1303,9 +1302,26 @@ func releaseLockOrLog(ctx context.Context, store *blocks.Store, project, stack s
 	}
 	rctx, cancel := terminalContext(ctx)
 	defer cancel()
-	if _, err := store.Release(rctx, project, stack, pr, runID, ttl); err != nil {
+	if _, err := store.Release(rctx, project, stack, pr, runID, ttl); errors.Is(err, corelocks.ErrHoldKept) {
+		slog.Info("lock hold kept for the PR: only a successful apply or an explicit unlock releases it",
+			"project", project, "stack", stack, "pr", pr, "run_id", runID, "reason", reason)
+	} else if err != nil {
 		slog.Warn("lock release failed",
 			"project", project, "stack", stack, "pr", pr, "run_id", runID, "reason", reason, "err", err)
+	}
+}
+
+// releaseAppliedOrLog frees the lock after the stack applied successfully,
+// including a started hold. It is the only automatic release of a hold.
+func releaseAppliedOrLog(ctx context.Context, store *blocks.Store, project, stack string, pr int, runID string, ttl time.Duration) {
+	if store == nil {
+		return
+	}
+	rctx, cancel := terminalContext(ctx)
+	defer cancel()
+	if _, err := store.ReleaseApplied(rctx, project, stack, pr, runID, ttl); err != nil {
+		slog.Warn("lock release after successful apply failed",
+			"project", project, "stack", stack, "pr", pr, "run_id", runID, "err", err)
 	}
 }
 

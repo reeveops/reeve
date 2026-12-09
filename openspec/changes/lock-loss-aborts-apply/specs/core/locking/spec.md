@@ -14,9 +14,15 @@ released only by that run's successful completion or an explicit unlock:
   with the stack and the last successful refresh time. Heartbeat ownership
   loss (an explicit third-party unlock) remains the one abort path and keeps
   the existing interruption behavior.
-- A same-PR retry MUST be refused (ErrHeldBySamePR) until the run releases
-  or an explicit unlock clears the hold - lease-expiry adoption no longer
-  applies to started holds.
+- The holder PR owns its hold. Once the holding run has ended (it recorded
+  an outcome, which ends its lease, or its lease ran out), the PR's next run
+  MUST take the hold over and may apply. The takeover MUST NOT release the
+  hold: it keeps the started hold and the recorded outcome until the new
+  run records its own outcome or applies successfully. A same-PR run MUST
+  be refused (ErrHeldBySamePR) only while another run of that PR holds a
+  live lease.
+- A run that stops before applying MUST NOT release a started hold. It
+  ends its own lease and leaves the hold and its record in place.
 
 The engine MUST NOT start until the hold is marked persistent: if marking
 the hold fails, the apply MUST refuse before any engine call - the stack
@@ -114,14 +120,28 @@ the run context has been cancelled.
   the apply is in progress
 - **AND** no surface words it as a run death
 
-#### Scenario: A same-PR retry refusal carries the reason and the command
+#### Scenario: The holder PR's next run takes over its hold
 
 - **GIVEN** an earlier run of the PR whose hold recorded outcome `failed`
 - **WHEN** another run of the same PR reaches the lock gate
-- **THEN** the refusal shows the recorded outcome, the run URL, and the
-  audit record key
-- **AND** it names the exact command that clears the hold once the stack's
-  real state is validated
+- **THEN** the new run holds the lock and may apply
+- **AND** the hold stays started with the recorded outcome until the new
+  run records its own outcome or applies successfully
+
+#### Scenario: A retry that stops before applying keeps the hold
+
+- **GIVEN** a run of the holder PR that took over a failed hold
+- **WHEN** a gate blocks it before the engine starts
+- **THEN** the lock stays held by the PR with the started hold and the
+  recorded outcome
+- **AND** the PR's next run can take the hold over again
+
+#### Scenario: A live run of the same PR refuses a second run
+
+- **GIVEN** a run of the PR that holds the lock with a live lease
+- **WHEN** another run of the same PR reaches the lock gate
+- **THEN** the second run is refused with the holder run and its status
+- **AND** the refusal says to wait for that run, then re-run `/reeve apply`
 
 #### Scenario: Force-unlock mid-apply still aborts
 

@@ -401,7 +401,7 @@ func TestRecordOutcomeFailureLogsNoReason(t *testing.T) {
 // TestSamePRRetryRefusalShowsReasonAndCommand: a same-PR retry of a run that
 // recorded a failed outcome is blocked with the recorded reason (outcome, run
 // URL, audit key) and the exact command that clears the hold.
-func TestSamePRRetryRefusalShowsReasonAndCommand(t *testing.T) {
+func TestHolderPRRetryTakesOverAndReleasesOnSuccess(t *testing.T) {
 	ctx := context.Background()
 	blobStore, ferr := filesystem.New(t.TempDir())
 	if ferr != nil {
@@ -423,29 +423,15 @@ func TestSamePRRetryRefusalShowsReasonAndCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply 2: %v", err)
 	}
-	if !out2.Blocked {
-		t.Fatalf("the same-PR retry must be blocked by its own hold: %+v", out2)
+	if out2.Blocked || out2.Failed {
+		t.Fatalf("the holder PR's retry must take over its hold and apply: %+v", out2)
 	}
-	var ss summary.StackSummary
-	for _, s := range out2.Stacks {
-		if s.Ref() == "api/prod" {
-			ss = s
-		}
+	l, _, err := in2.Locks.Get(ctx, "api", "prod")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"another run of PR #18",
-		`recorded outcome "failed"`,
-		"https://ci.example/run/7",
-		auditDatePrefix(t, holdHolder(t, in1, ctx).RecordedAt),
-		"/reeve unlock api/prod --force",
-	} {
-		if !strings.Contains(ss.Error, want) {
-			t.Fatalf("the same-PR refusal must name the reason and the clearing command:\nwant: %s\ngot:  %s", want, ss.Error)
-		}
-	}
-	// The PR-comment hint must be the comment-parser form: no --pr flag.
-	if strings.Contains(ss.Error, "--pr") {
-		t.Fatalf("the PR-comment hint must not carry the CLI-only --pr flag: %s", ss.Error)
+	if l.Holder != nil {
+		t.Fatalf("a successful retry must release the hold: %+v", l.Holder)
 	}
 }
 

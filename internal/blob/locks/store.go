@@ -139,6 +139,16 @@ func (s *Store) Release(ctx context.Context, project, stack string, pr int, runI
 	return l, err
 }
 
+// ReleaseApplied frees the lock after the holder's apply succeeded,
+// including a started hold. See corelocks.ReleaseApplied.
+func (s *Store) ReleaseApplied(ctx context.Context, project, stack string, pr int, runID string, ttl time.Duration) (corelocks.Lock, error) {
+	l, _, err := s.mutate(ctx, project, stack, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
+		next, err := corelocks.ReleaseApplied(cur, pr, runID, ttl, s.Now())
+		return next, false, err
+	})
+	return l, err
+}
+
 // RefreshLease runs the refresh-only transition with optimistic
 // concurrency. It cannot install a holder or enqueue: when the caller no
 // longer holds the lock the call fails with a *corelocks.LeaseLostError
@@ -205,6 +215,9 @@ func (s *Store) RecordOutcome(ctx context.Context, project, stack string, holder
 		next.RunURL = runURL
 		next.AuditKey = auditKey
 		next.RecordedAt = s.Now().UTC().Format(time.RFC3339)
+		// The run has ended: end its lease so the PR's next run can take
+		// the hold over. The hold itself stays.
+		next.ExpiresAt = next.RecordedAt
 		cur.Holder = &next
 		cur.UpdatedAt = s.Now().UTC().Format(time.RFC3339)
 		return cur, true, nil

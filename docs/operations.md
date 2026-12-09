@@ -84,11 +84,17 @@ A started hold has no opt-out: a crashed runner keeps the stack locked until som
 A failed, partial, or interrupted apply keeps the lock and records why.
 Other PRs that need the stack see the holder PR, the outcome, the time, and the run URL in their gate refusal.
 
+The holder PR owns the lock. Its next run takes the hold over, so the team that broke the stack can fix it without unlocking first.
+
 1. Run `reeve locks explain <project/stack>` to read the holder and the recorded outcome.
-2. Open the recorded run and run `/reeve preview` on the holder PR to see what was applied.
-3. Clear the hold:
+2. On the holder PR, run `/reeve preview` to see the stack's real state, push the fix, and run `/reeve apply` again.
+   A successful apply releases the lock. If the retry fails again, the PR keeps the lock with the new outcome.
+   If the retry stops before applying (for example, a gate blocks it), the PR still keeps the lock.
+3. To give the stack up without fixing it, clear the hold on purpose:
    - From the holder PR: `/reeve unlock <project/stack> --force`.
    - From the CLI: `reeve locks unlock <project/stack> --pr <N> --force`, or `reeve locks unlock <project/stack> --reason "..."` for an actor in `locking.admin_override.allowed`.
+
+A run of the holder PR is refused only while another run of that PR is applying the stack.
 
 ### Mixed versions
 

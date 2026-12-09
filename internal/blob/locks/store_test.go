@@ -439,23 +439,44 @@ func TestStartedHoldNeverExpires(t *testing.T) {
 		t.Fatalf("the recorded outcome must persist: %+v", l.Holder)
 	}
 
-	// Same-PR different run is refused - adoption via expiry cannot happen
-	// on a started hold.
-	// Same-PR different run: refused with ErrHeldBySamePR - adoption via
-	// expiry can never happen on a started hold.
-	_, ok, rerr := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-retry", Actor: "alice"}, ttl)
-	if !errors.Is(rerr, corelocks.ErrHeldBySamePR) {
-		t.Fatalf("the retry must be refused with ErrHeldBySamePR on a started hold, got ok=%v err=%v", ok, rerr)
-	}
-	if ok {
-		l2, _, _ := s.Get(ctx, "api", "prod")
-		if l2.Holder.RunID == "r1-retry" {
-			t.Fatalf("a started hold must not be adopted after expiry: %+v", l2.Holder)
-		}
+	// The holder PR owns its hold: its next run takes it over to fix the
+	// stack. The hold and the recorded outcome stay in place.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-retry", Actor: "alice"}, ttl); err != nil || !ok {
+		t.Fatalf("the holder PR's retry must take over its hold, got ok=%v err=%v", ok, err)
 	}
 	l, _, _ = s.Get(ctx, "api", "prod")
-	if l.Holder == nil || l.Holder.RunID != "r1" {
-		t.Fatalf("the refused adoption must keep the original hold: %+v", l.Holder)
+	if l.Holder == nil || l.Holder.RunID != "r1-retry" || !l.Holder.HoldStarted || l.Holder.Outcome != "failed" {
+		t.Fatalf("the takeover must keep the started hold and its record: %+v", l.Holder)
+	}
+	if len(l.Queue) != 1 || l.Queue[0].PR != 2 {
+		t.Fatalf("the takeover must not touch the other PR's queue slot: %+v", l.Queue)
+	}
+
+	// A second run of the PR while the retry's lease is live is refused.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-third"}, ttl); ok || !errors.Is(err, corelocks.ErrHeldBySamePR) {
+		t.Fatalf("a concurrent run of the PR must be refused, got ok=%v err=%v", ok, err)
+	}
+
+	// The retry stops before applying: the hold is kept, not released.
+	if _, err := s.Release(ctx, "api", "prod", 1, "r1-retry", ttl); !errors.Is(err, corelocks.ErrHoldKept) {
+		t.Fatalf("release of a started hold must keep it, got %v", err)
+	}
+	l, _, _ = s.Get(ctx, "api", "prod")
+	if l.Holder == nil || l.Holder.PR != 1 || !l.Holder.HoldStarted {
+		t.Fatalf("a run that stops before applying must not release the hold: %+v", l.Holder)
+	}
+
+	// The PR's next run takes the hold over again and applies successfully:
+	// only then is the lock released, and the queued PR is promoted.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-fix"}, ttl); err != nil || !ok {
+		t.Fatalf("the PR's next run must take the hold over again, got ok=%v err=%v", ok, err)
+	}
+	l, err = s.ReleaseApplied(ctx, "api", "prod", 1, "r1-fix", ttl)
+	if err != nil {
+		t.Fatalf("ReleaseApplied: %v", err)
+	}
+	if l.Holder == nil || l.Holder.PR != 2 || l.Holder.HoldStarted {
+		t.Fatalf("a successful apply must release the hold and promote the queue: %+v", l.Holder)
 	}
 }
 
