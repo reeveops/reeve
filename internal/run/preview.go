@@ -549,12 +549,9 @@ func runPreviewOne(ctx context.Context, in PreviewInput, otelProvider *reeveotel
 	authEnv, authCleanup, authErr := resolveAuthEnv(ctx, in.AuthConfig, credentialSource, s.Ref(), auth.ModePreview,
 		LocalAuth{Enabled: in.Local, Providers: in.LocalAuthProviders})
 	if authErr != nil {
-		redactedErr := redactor.Redact(authErr.Error())
-		slog.Error("preview stack failed: auth resolution", "stack", s.Ref(), "err", redactedErr)
-		return summary.StackSummary{
-			Project: s.Project, Stack: s.Name, Env: s.Env,
-			Status: summary.StatusError, Error: redactedErr,
-		}
+		ss := summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env}
+		failStack(&ss, redactor, sourceAuth, authErr.Error(), nextAuth)
+		return reportStack("preview", ss, in.PRNumber, "", redactor)
 	}
 	defer authCleanup()
 	authEnv = mergeEnv(stateEnv, authEnv)
@@ -601,10 +598,8 @@ func runPreviewOne(ctx context.Context, in PreviewInput, otelProvider *reeveotel
 		endStack(outcome, time.Since(stackStart).Seconds())
 	}()
 	if err != nil {
-		ss.Status = summary.StatusError
-		ss.Error = redactor.Redact(err.Error())
-		slog.Error("preview stack failed: engine invocation", "stack", s.Ref(), "err", ss.Error)
-		return ss
+		failStack(&ss, redactor, sourceEngine, err.Error(), nextPreviewEngine)
+		return reportStack("preview", ss, in.PRNumber, "", redactor)
 	}
 	ss.Counts = res.Counts
 	ss.PlanSummary = redactor.Redact(res.PlanSummary)
@@ -612,10 +607,8 @@ func runPreviewOne(ctx context.Context, in PreviewInput, otelProvider *reeveotel
 	ss.FullPlan = redactor.Redact(res.FullPlan)
 	otelProvider.RecordStackChanges(ctx, s.Project, s.Name, res.Counts.Add, res.Counts.Change, res.Counts.Delete, res.Counts.Replace)
 	if res.Error != "" {
-		ss.Status = summary.StatusError
-		ss.Error = redactor.Redact(res.Error)
-		slog.Error("preview stack failed: engine reported error", "stack", s.Ref(), "err", ss.Error)
-		return ss
+		failStack(&ss, redactor, sourceEngine, res.Error, nextPreviewEngine)
+		return reportStack("preview", ss, in.PRNumber, "", redactor)
 	}
 	// Persist the saved plan next to the run manifest. A failure here is
 	// logged, not fatal: the preview itself is valid and apply falls back to

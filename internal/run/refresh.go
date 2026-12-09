@@ -195,11 +195,13 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 	pulumiLoginDone := false
 	for _, s := range target {
 		ss := summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env}
+		// One redactor per stack: this stack's credential values are added
+		// below, and every log line and comment for it goes through it.
+		redactor := BuildRedactor(in.Shared)
 		if ctx.Err() != nil {
-			ss.Status = summary.StatusError
-			ss.Error = "run cancelled before this stack was refreshed: " + ctx.Err().Error()
+			failStack(&ss, redactor, sourceCancelled, "run cancelled before this stack was refreshed: "+ctx.Err().Error(), nextCancelled)
 			anyFailed = true
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
@@ -220,8 +222,10 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			ss.Status = summary.StatusBlocked
 			ss.Error = blockReason
 			ss.Gates = []summary.GateTrace{{Gate: "not_in_freeze", Outcome: "fail", Reason: blockReason}}
+			ss.Source = sourceFreeze
+			ss.Next = "wait for the freeze window to end, then comment `/reeve refresh`"
 			anyBlocked = true
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
@@ -233,13 +237,12 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor,
 			}, ttl)
 			if lerr != nil {
-				ss.Status = summary.StatusError
 				// The backend error can quote configuration (endpoints, bucket
 				// paths, credentials); it reaches the PR comment and the CI log,
-				// so redact it here where the summary is built.
-				ss.Error = BuildRedactor(in.Shared).Redact(fmt.Sprintf("lock acquire: %v", lerr))
+				// so failStack redacts it where the summary is built.
+				failStack(&ss, redactor, sourceLockStore, fmt.Sprintf("lock acquire: %v", lerr), nextLockStore)
 				anyFailed = true
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 			acquired = ok
@@ -252,22 +255,22 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 				ss.BlockedBy = holder
 				ss.Error = fmt.Sprintf("stack is locked by PR #%d; refresh rewrites state and must not race an apply", holder)
 				ss.Gates = []summary.GateTrace{{Gate: "lock_acquirable", Outcome: "fail", Reason: ss.Error}}
+				ss.Source = sourceLock
+				ss.Next = "wait for the PR holding the lock to apply or unlock, then comment `/reeve refresh`"
 				anyBlocked = true
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 		}
 
-		redactor := BuildRedactor(in.Shared)
 		if !pulumiLoginDone {
 			if loginErr := PulumiLogin(ctx, in.Config, stateEnv); loginErr != nil {
-				ss.Status = summary.StatusError
-				ss.Error = redactor.Redact(loginErr.Error())
+				failStack(&ss, redactor, sourceStateAuth, loginErr.Error(), nextStateAuth)
 				anyFailed = true
 				if acquired && !in.DryRun {
 					releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "state login failed")
 				}
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 			pulumiLoginDone = true
@@ -276,13 +279,12 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		// not the read-only preview role.
 		authEnv, authCleanup, aerr := resolveAuthEnv(ctx, in.AuthConfig, credentialSource, s.Ref(), auth.ModeApply, LocalAuth{})
 		if aerr != nil {
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(aerr.Error())
+			failStack(&ss, redactor, sourceAuth, aerr.Error(), nextAuth)
 			anyFailed = true
 			if acquired && !in.DryRun {
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "auth resolve failed")
 			}
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 		authEnv = mergeEnv(stateEnv, authEnv)
@@ -316,19 +318,17 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		ss.FullPlan = redactor.Redact(res.Output)
 		switch {
 		case rerr != nil:
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(rerr.Error())
+			failStack(&ss, redactor, sourceEngine, rerr.Error(), nextEngine)
 			anyFailed = true
 		case res.Error != "":
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(res.Error)
+			failStack(&ss, redactor, sourceEngine, res.Error, nextEngine)
 			anyFailed = true
 		case res.Counts.Total() == 0:
 			ss.Status = summary.StatusNoOp
 		default:
 			ss.Status = summary.StatusPlanned
 		}
-		summaries = append(summaries, ss)
+		summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 	}
 
 	dur := int(time.Since(start).Seconds())
