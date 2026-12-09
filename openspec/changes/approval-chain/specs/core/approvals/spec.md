@@ -196,6 +196,41 @@ prefilter with unchanged defaults and messages.
 - **WHEN** the actor comments `/reeve breakglass` with a justification
 - **THEN** break-glass authorization proceeds without the chain
 
+### Requirement: Every denial is logged and commented
+
+Every chain denial, including an ignored `/reeve approve`, MUST appear in
+both the CI log and the PR comment, through redaction. Both MUST state the
+actor, the stack, the deciding or failed source, the reason, and one next
+step. The message MUST be short: one line per stack, with the full walk in
+`/reeve explain`.
+
+#### Scenario: Denied by reeve config
+
+- **GIVEN** the `standard` chain and stack approvers `["@org/infra"]`
+- **WHEN** `@alice`, outside `@org/infra`, comments `/reeve apply`
+- **THEN** the PR comment and the CI log both say `@alice` is not authorized
+  for the stack because `reeve_config` decided and `@alice` is not in
+  `@org/infra`
+- **AND** both name the next step: be added to the stack's `approvers` on
+  the base branch, or ask an approver to run the command
+
+#### Scenario: Denied because a source failed
+
+- **GIVEN** the chain reaches `write` and the permission API errors
+- **WHEN** an actor comments `/reeve apply`
+- **THEN** the PR comment and the CI log both say the `write` check could not
+  be evaluated, with the redacted API error
+- **AND** both say to re-run the command once the GitHub API answers
+
+#### Scenario: Ignored comment approval
+
+- **WHEN** a `/reeve approve` comment does not count because its author is
+  not authorized for a stack
+- **THEN** the CI log records the commenter, the stack, and the deciding
+  source
+- **AND** the approval section of the PR comment lists it as ignored with the
+  same reason
+
 ### Requirement: Chain precedence and invocation trust
 
 The effective chain MUST resolve from the `--approval-chain` flag, then the

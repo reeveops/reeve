@@ -133,11 +133,22 @@ A missing `user.permissions` object, a `null` collaborator, or an unparseable
 response fails closed, naming what was seen. A 404 means no relation:
 below every level. The lookup is cached per login per invocation.
 
-## Explain trace
+## Refusal output
 
-`/reeve explain` and the refusal comment show, per stack, each source walked,
-whether it was skipped, which source decided, and why the actor was or was
-not included. Example:
+Every denial fails closed and is written to both the CI log and the PR
+comment, through redaction. Both carry the same facts in one short line per
+stack: actor, stack, deciding or failed source, reason, next step.
+
+```text
+@alice not authorized for payments/prod: reeve_config decided, @alice is not in @org/payments-leads. Next: be added to approvers on the base branch, or ask an approver to run /reeve apply.
+```
+
+The log line is structured (`actor`, `stack`, `source`, `reason`, `next`)
+so it can be searched. An ignored `/reeve approve` is logged the same way and
+listed as ignored in the approval section of the comment.
+
+`/reeve explain` shows the full walk: each source, whether it was skipped,
+which source decided, and why. Example:
 
 ```text
 approvals.chain: standard (from shared.yaml)

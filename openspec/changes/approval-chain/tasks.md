@@ -14,7 +14,8 @@
 - [ ] 6. Command dispatch: authorize each target stack; refuse unauthorized stacks with the trace, continue authorized ones; `/reeve help` and `/reeve breakglass` not chain-gated
 - [ ] 7. `pr_comment` approval source: a `/reeve approve` counts toward a stack only when its author is authorized for that stack
 - [ ] 8. Precedence: flag > trusted config > `standard`; log the effective source; an untrusted flag cannot replace a trusted chain (`untrusted-invocation-cannot-override-approval-chain`)
-- [ ] 9. `/reeve explain` and refusal comments show every source walked and the deciding source
+- [ ] 9. `/reeve explain` shows every source walked and the deciding source; refusals stay one line per stack
+- [ ] 9b. Every denial and ignored comment approval writes the same short reason and next step to the CI log (structured, redacted) and the PR comment
 - [ ] 10. `reeve lint` warns on entries after a terminal source
 - [ ] 11. Tests: table over presets and custom chains x (owner, approver, write, read, org member, unknown); skipped sources; error stops the walk; base-commit reads ignore HEAD edits; no-stack PR; precedence and untrusted flag; golden output for the explain trace
 - [ ] 12. Docs: `approvals.chain` in `docs/configuration.md`, the presets and sources table in `docs/pull-requests.md`, the `[associations]` setting for keeping association-only behavior, and `allowed-associations` as the prefilter
