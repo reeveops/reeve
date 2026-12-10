@@ -85,14 +85,32 @@ type ApprovalRuleYAML struct {
 	RequireAllGroups   *bool    `yaml:"require_all_groups,omitempty"`
 	DismissOnNewCommit *bool    `yaml:"dismiss_on_new_commit,omitempty"`
 	Freshness          string   `yaml:"freshness,omitempty"` // e.g. "24h"
-	// AllowUnpinnedCommentApprovals opts into counting a bare `/reeve approve`
-	// (a pr_comment approval that names no SHA) even when dismiss_on_new_commit
-	// is on. Off by default: an unnamed comment approval cannot be bound to the
-	// reviewed commit, so the secure default drops it and asks the reviewer to
-	// name the SHA (`/reeve approve <sha>`). Set true to accept bare approvals
-	// as approve-and-stick (they survive new commits) - a deliberate weaker
-	// policy for teams that trust their allowed approvers.
+	// ApprovalBinding is `standard`, `sha` or `strict_sha` and only matters
+	// while dismiss_on_new_commit is on.
+	//   - standard: a plain `/reeve approve` counts; approvals survive a new
+	//     commit that leaves the PR's changes identical (a base merge).
+	//   - sha: approvals must name the commit (`/reeve approve <full-sha>`
+	//     or a review) and survive a base merge the same way.
+	//   - strict_sha: approvals must name HEAD; any new commit dismisses them.
+	// Unset is standard, or sha on a fork PR.
+	ApprovalBinding string `yaml:"approval_binding,omitempty"`
+	// AllowUnpinnedCommentApprovals is the key approval_binding replaced. It
+	// still loads so existing configs keep working: true means standard and
+	// false means strict_sha. Setting both keys on one rule is an error.
+	// `reeve migrate-config` rewrites it.
 	AllowUnpinnedCommentApprovals *bool `yaml:"allow_unpinned_comment_approvals,omitempty"`
+}
+
+// ResolvedApprovalBinding returns approval_binding, or the value the old
+// allow_unpinned_comment_approvals key maps to when only that key is set.
+func (r ApprovalRuleYAML) ResolvedApprovalBinding() string {
+	if r.ApprovalBinding != "" || r.AllowUnpinnedCommentApprovals == nil {
+		return r.ApprovalBinding
+	}
+	if *r.AllowUnpinnedCommentApprovals {
+		return "standard"
+	}
+	return "strict_sha"
 }
 
 type PreconditionsYAML struct {

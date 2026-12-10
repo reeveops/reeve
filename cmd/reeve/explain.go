@@ -29,6 +29,7 @@ func newExplainCmd() *cobra.Command {
 	cmd.Flags().String("token", "", "GitHub token (default: $GITHUB_TOKEN)")
 	cmd.Flags().String("root", "", "Repo root (default: cwd)")
 	addCommentAuthorFlag(cmd)
+	addApprovalFlags(cmd)
 	return cmd
 }
 
@@ -60,6 +61,9 @@ func runExplain(cmd *cobra.Command, _ []string) error {
 	}
 	applyLogConfig(cfg.LogSettings())
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
 		return err
 	}
 

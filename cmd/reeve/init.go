@@ -359,13 +359,7 @@ func plural(n int, one, many string) string {
 func printNextSteps(w io.Writer, workflowOpts scaffold.GitHubWorkflowOptions) {
 	engine := workflowOpts.Engine
 	workflowRef := workflowOpts.Ref
-	versionInput := "pulumi_version: latest"
-	switch engine {
-	case "tofu":
-		versionInput = "opentofu_version: latest"
-	case "terraform":
-		versionInput = "terraform_version: latest"
-	}
+	versionInput := scaffold.PinnedVersionInput(engine)
 	if workflowRef != "" {
 		fmt.Fprint(w, `
 Next steps:

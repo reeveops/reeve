@@ -1,6 +1,11 @@
 package github
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	gh "github.com/google/go-github/v66/github"
@@ -94,5 +99,53 @@ func TestAnyPrefixIn(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("anyPrefixIn(%q, %v) = %v, want %v", tt.file, tt.paths, got, tt.want)
 		}
+	}
+}
+
+func TestPRChangeFingerprint(t *testing.T) {
+	t.Parallel()
+	files := func(n int, blob string) string {
+		var parts []string
+		for i := 0; i < n; i++ {
+			parts = append(parts, fmt.Sprintf(`{"filename":"f%d.tf","status":"modified","sha":"%s"}`, i, blob))
+		}
+		return `{"files":[` + strings.Join(parts, ",") + `]}`
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/o/r/compare/main...approved", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"files":[{"filename":"b.tf","status":"modified","sha":"2"},{"filename":"a.tf","status":"added","sha":"1"}]}`)
+	})
+	mux.HandleFunc("/repos/o/r/compare/main...merged", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"files":[{"filename":"a.tf","status":"added","sha":"1"},{"filename":"b.tf","status":"modified","sha":"2"}]}`)
+	})
+	mux.HandleFunc("/repos/o/r/compare/main...edited", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"files":[{"filename":"a.tf","status":"added","sha":"1"},{"filename":"b.tf","status":"modified","sha":"3"}]}`)
+	})
+	mux.HandleFunc("/repos/o/r/compare/main...huge", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, files(maxCompareFiles, "x"))
+	})
+	mux.HandleFunc("/repos/o/r/compare/main...broken", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newFakeClient(t, srv)
+	ctx := context.Background()
+
+	approved, err := c.PRChangeFingerprint(ctx, "main", "approved")
+	if err != nil || approved == "" {
+		t.Fatalf("approved fingerprint = %q, %v", approved, err)
+	}
+	if merged, _ := c.PRChangeFingerprint(ctx, "main", "merged"); merged != approved {
+		t.Fatalf("same files in another order must match:\n%q\n%q", merged, approved)
+	}
+	if edited, _ := c.PRChangeFingerprint(ctx, "main", "edited"); edited == approved {
+		t.Fatal("a changed blob must not match")
+	}
+	if huge, err := c.PRChangeFingerprint(ctx, "main", "huge"); err != nil || huge != "" {
+		t.Fatalf("a comparison at the file cap must return an empty fingerprint, got %q, %v", huge, err)
+	}
+	if _, err := c.PRChangeFingerprint(ctx, "main", "broken"); err == nil {
+		t.Fatal("an API error must be returned")
 	}
 }
