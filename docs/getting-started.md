@@ -44,7 +44,7 @@ Choose your engine and approval policy in the wizard.
 One `.reeve/` directory configures one engine; repositories with multiple engines can use [separate roots](github-actions.md#multiple-roots).
 
 For a non-interactive baseline, add `--non-interactive`.
-It enables approval and check defaults, leaves optional integrations unconfigured, and detects HCL as Terraform; OpenTofu users must change `engine.type` to `tofu` and select `opentofu_version` in the caller.
+It enables approval and check defaults, leaves optional integrations unconfigured, and detects HCL as Terraform; OpenTofu users must change `engine.type` to `tofu` and replace `terraform_version` with `opentofu_version` in the generated caller.
 
 Existing configuration is preserved unless you use `--force`, which creates backups; an existing workflow is always preserved.
 Inspect the generated files before committing them.
