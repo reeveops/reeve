@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,5 +463,81 @@ break_glass:
 	})
 	if _, err := Load(root); err == nil || !strings.Contains(err.Error(), "authorised") {
 		t.Fatalf("strict loader must reject unknown break_glass key, got %v", err)
+	}
+}
+
+func TestApprovalBindingValidation(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		value string
+		ok    bool
+	}{{"standard", true}, {"sha", true}, {"strict_sha", true}, {"strict", false}} {
+		root := writeReeve(t, map[string]string{
+			"shared.yaml": `version: 1
+config_type: shared
+bucket: {type: filesystem, name: x}
+approvals:
+  stacks:
+    "*/prod":
+      approval_binding: ` + tt.value + "\n",
+			"pulumi.yaml": minimalPulumi(),
+		})
+		cfg, err := Load(root)
+		if err == nil {
+			err = cfg.Validate()
+		}
+		if tt.ok && err != nil {
+			t.Fatalf("%s must load: %v", tt.value, err)
+		}
+		if !tt.ok && !errors.Is(err, ErrUnknownApprovalBinding) {
+			t.Fatalf("%s must be rejected naming approval_binding, got %v", tt.value, err)
+		}
+	}
+}
+
+// The retired allow_unpinned_comment_approvals key still loads, so an
+// existing config keeps working after upgrade. Setting both keys on one rule
+// is ambiguous and rejected.
+func TestAllowUnpinnedCommentApprovalsStillLoads(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		rule string
+		ok   bool
+		want string
+	}{
+		{"old key true", "allow_unpinned_comment_approvals: true", true, "standard"},
+		{"old key false", "allow_unpinned_comment_approvals: false", true, "strict_sha"},
+		{"new key only", "approval_binding: sha", true, "sha"},
+		{"both keys", "approval_binding: sha\n    allow_unpinned_comment_approvals: true", false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := writeReeve(t, map[string]string{
+				"shared.yaml": `version: 1
+config_type: shared
+bucket: {type: filesystem, name: x}
+approvals:
+  default:
+    ` + tt.rule + "\n",
+				"pulumi.yaml": minimalPulumi(),
+			})
+			cfg, err := Load(root)
+			if err == nil {
+				err = cfg.Validate()
+			}
+			if !tt.ok {
+				if !errors.Is(err, ErrApprovalBindingConflict) {
+					t.Fatalf("both keys must be rejected naming the old key, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("must load: %v", err)
+			}
+			if got := cfg.Shared.Approvals.Default.ResolvedApprovalBinding(); got != tt.want {
+				t.Fatalf("resolved binding = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

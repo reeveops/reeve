@@ -28,13 +28,14 @@ jobs:
     uses: reeveops/reeve/.github/workflows/reeve.yml@d31c814640689c2f2e1b0d02d2bc11a80a94faab
     with:
       mode: gitops
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"
       # For GCS bucket access, configure both repository variables:
       # gcp_workload_identity_provider: ${{ vars.REEVE_GCP_WIF_PROVIDER }}
       # gcp_service_account: ${{ vars.REEVE_GCP_SERVICE_ACCOUNT }}
 ```
 
 Choose one engine input: `pulumi_version`, `terraform_version`, or `opentofu_version`.
+For OpenTofu, replace the Pulumi line with `opentofu_version: "1.13.11"`.
 The versions in these docs are explicit examples; select a version supported by your workload and pin it.
 
 Complete [bucket authentication](#bucket-authentication) before running this caller.
@@ -124,12 +125,14 @@ jobs:
     with:
       mode: gitops
       root: tf
-      terraform_version: "1.16.2"
+      terraform_version: "1.17.3"
 ```
 
 Paths outside a root do not select its stacks; paths inside it are mapped relative to that root.
-The current shared workflow groups preview concurrency by repository and PR, without the root path: simultaneous calls for different roots can cancel each other.
-For independent concurrent roots, use custom composite-action jobs with a distinct preview concurrency group for each root.
+The shared workflow keys the preview concurrency group by repository, PR, and `root`.
+Previews for different roots of one PR run at the same time.
+A new preview for the same root cancels its predecessor.
+The `root` value is used verbatim, so `./infra` and `infra` are two groups.
 The evolving [reeve-test layout](https://github.com/reeveops/reeve-test#opentofu--terraform-scenarios-tf) demonstrates separate consumer roots.
 
 ## Drift and maintenance callers
@@ -153,7 +156,7 @@ jobs:
     uses: reeveops/reeve/.github/workflows/reeve.yml@d31c814640689c2f2e1b0d02d2bc11a80a94faab
     with:
       mode: drift
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"
       # Add the same bucket authentication used by your GitOps caller.
 ```
 
@@ -173,10 +176,15 @@ jobs:
       # Add the preparation your workload needs before this step.
       - uses: reeveops/reeve@d31c814640689c2f2e1b0d02d2bc11a80a94faab
         with:
-          pulumi-version: "3.262.0"
+          pulumi-version: "3.279.0"
 ```
 
 Use the triggers and permissions from the GitOps caller and arrange bucket authentication.
+
+When a job sets the action's `command` input on an `issue_comment` or `pull_request_review` event, the commenter must pass the same bot guard and `allowed-associations` check as a typed comment command.
+A refused command fails the step and names the actor and association.
+Workflows that passed `command` on comment events for unlisted actors must add those associations or stop passing `command`.
+On `workflow_dispatch`, `schedule`, and `push`, `command` dispatches without an actor check.
 Keep credentialed preparation restricted to trusted events; the action's internal classifier cannot protect an earlier custom step.
 
 Let the action resolve and verify the PR head before executing workload code.
@@ -208,6 +216,11 @@ The documented candidate `d31c814640689c2f2e1b0d02d2bc11a80a94faab` includes the
 | Full commit SHA | Retained source-matched prerelease, or a build of that source. |
 | `master` / `next` | Source-matched per-push prerelease, or source build; the branch moves. |
 | Other branches/forks | Source build. |
+
+Each push to `master` or `next` publishes its own prerelease tagged `<branch>-<full-sha>`, for example `master-0123456789abcdef0123456789abcdef01234567`.
+Its assets are `reeve_<full-sha>_linux_amd64.tar.gz`, `reeve_<full-sha>_linux_arm64.tar.gz`, `source-hash.txt`, `checksums.txt`, and `checksums.txt.bundle`.
+Older edge builds used the 7-character SHA in tags and asset names; if you download edge assets by name outside the action, switch to the full SHA.
+`reeve --version` on an edge build reports `<branch>-<full-sha>` as the version and the full SHA as the commit.
 
 Cache identity includes the source repository/hash, variant, platform, and cache schema; cache publication precedes workload execution.
 Unavailable or unverifiable downloads fall back to a source build, which still requires a functioning toolchain and dependency access.
