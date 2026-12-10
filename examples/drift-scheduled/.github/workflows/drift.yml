@@ -23,7 +23,7 @@ jobs:
       mode: drift
       # Prepared runner supplies bucket auth and PD_CHANGE_EVENTS_KEY.
       runner: reeve-drift
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"
       drift_schedule: ${{ inputs.schedule || (github.event.schedule == '17 */2 * * *' && 'critical') || (github.event.schedule == '23 */6 * * *' && 'prod') || 'slow-movers' }}
     secrets:
       slack_token: ${{ secrets.SLACK_BOT_TOKEN }}
