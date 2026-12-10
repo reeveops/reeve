@@ -40,6 +40,8 @@ trap 'rm -rf "$test_root"' EXIT
 source_hash=$(printf 'a%.0s' {1..64})
 other_hash=$(printf 'b%.0s' {1..64})
 commit_ref=0123456789abcdef0123456789abcdef01234567
+artifact_commit=$commit_ref
+edge_commit=fedcba9876543210fedcba9876543210fedcba98
 
 REEVE_REF=feature/test REEVE_REPO=reeveops/reeve REEVE_SOURCE_HASH=$source_hash REEVE_OS=Linux REEVE_ARCH=X64 \
   prebuilt_eligible && fail "feature ref was prebuilt eligible"
@@ -117,8 +119,11 @@ fi
 EOF
 chmod +x "$fake_bin/gh" "$fake_bin/cosign"
 
+# make_fixture names the edge asset after the FULL commit SHA it belongs
+# to (reeve_<sha>_linux_<arch>.tar.gz), matching the edge-build workflow's
+# immutable per-commit artifact names.
 make_fixture() {
-  local dir="$1" artifact_hash="$2"
+  local dir="$1" artifact_hash="$2" artifact_sha="$3"
   mkdir -p "$dir/payload"
   cat > "$dir/payload/reeve" <<'EOF'
 #!/usr/bin/env bash
@@ -129,11 +134,11 @@ fi
 exit 1
 EOF
   chmod +x "$dir/payload/reeve"
-  tar -C "$dir/payload" -czf "$dir/reeve_linux_amd64.tar.gz" reeve
+  tar -C "$dir/payload" -czf "$dir/reeve_${artifact_sha}_linux_amd64.tar.gz" reeve
   printf '%s\n' "$artifact_hash" > "$dir/source-hash.txt"
   (
     cd "$dir"
-    sha256sum reeve_linux_amd64.tar.gz source-hash.txt > checksums.txt
+    sha256sum reeve_${artifact_sha}_linux_amd64.tar.gz source-hash.txt > checksums.txt
   )
   : > "$dir/checksums.txt.bundle"
 }
@@ -173,8 +178,8 @@ run_fetch() {
 }
 
 good_fixture="$test_root/fixtures/good"
-make_fixture "$good_fixture" "$source_hash"
-sums_digest=$(cd "$good_fixture" && sha256sum reeve_linux_amd64.tar.gz | cut -d' ' -f1)
+make_fixture "$good_fixture" "$source_hash" "$artifact_commit"
+sums_digest=$(cd "$good_fixture" && sha256sum "reeve_${artifact_commit}_linux_amd64.tar.gz" | cut -d' ' -f1)
 
 # The cache stores one archive per RESOLVED release tag (fake-release for
 # the fake api in these tests).
@@ -204,7 +209,7 @@ if grep -q 'cache-save=true' "$cached_dir/output"; then
   fail "an already cached tag must not request an immutable-key overwrite"
 fi
 assert_contains "$(cat "$cached_dir/log")" "Using cached prebuilt archive for fake-release"
-if grep -q "release download fake-release --repo reeveops/reeve --pattern reeve_linux_amd64.tar.gz" "$cached_dir/gh.calls"; then
+if grep -q "release download fake-release --repo reeveops/reeve --pattern reeve_${artifact_commit}_linux_amd64.tar.gz" "$cached_dir/gh.calls"; then
   fail "cache hit must not re-download the release asset"
 fi
 
@@ -213,7 +218,7 @@ fi
 # digest, cache key; nothing extracted.
 tampered_cached_dir="$test_root/cached-bad"
 mkdir -p "$tampered_cached_dir"
-cp "$good_fixture/reeve_linux_amd64.tar.gz" "$tampered_cached_dir/fake-release.tar.gz"
+cp "$good_fixture/reeve_${artifact_commit}_linux_amd64.tar.gz" "$tampered_cached_dir/fake-release.tar.gz"
 printf 'tamper' >> "$tampered_cached_dir/fake-release.tar.gz"
 REEVE_ARCHIVE_DIR="$tampered_cached_dir"
 REEVE_CACHE_KEY="reeve-asset-v1-test-key"
@@ -269,6 +274,60 @@ assert_contains "$(cat "$bad_signature_dir/log")" "could not be verified; the ca
 [[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "the cached archive must not be touched on a bad signature"
 assert_contains "$(cat "$bad_signature_dir/log")" "::warning title=reeve prebuilt not verified::"
 
+# The commit-kind resolver must request the FULL-SHA asset name.
+assert_contains "$(grep -o 'reeve_[0-9a-f]\{40\}_linux_amd64.tar.gz' "$cold_dir/gh.calls" | head -1)" "reeve_${commit_ref}_linux_amd64.tar.gz"
+
+# Edge kind: the caller pins a branch; the resolver selects the release
+# matching the action source and must resolve the asset carrying the
+# release's FULL commit SHA (tag <branch>-<sha>, asset reeve_<sha>_...).
+edge_fixture="$test_root/fixtures/edge"
+make_fixture "$edge_fixture" "$source_hash" "$edge_commit"
+mkdir -p "$test_root/edge-bin"
+edge_gh_fake="$test_root/edge-bin/gh"
+cat > "$edge_gh_fake" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$GH_FAKE_CALL_LOG"
+if [[ "${1:-}" == "api" ]]; then
+  printf '%s\n' master-${GH_FAKE_EDGE_COMMIT}
+  exit 0
+fi
+if [[ "${1:-}" == "release" && "${2:-}" == "download" ]]; then
+  output_dir=""
+  while (( $# > 0 )); do
+    if [[ "$1" == "--dir" ]]; then output_dir="$2"; break; fi
+    shift
+  done
+  mkdir -p "$output_dir"
+  cp -R "$GH_FAKE_FIXTURE"/* "$output_dir/"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$edge_gh_fake"
+edge_dir="$test_root/cases/edge-hit"
+mkdir -p "$edge_dir"
+: > "$edge_dir/gh.calls"
+: > "$edge_dir/cosign.calls"
+env \
+  PATH="$test_root/edge-bin:$fake_bin:$PATH" \
+  REEVE_REF=master \
+  REEVE_REPO=reeveops/reeve \
+  REEVE_SOURCE_HASH="$source_hash" \
+  REEVE_OS=Linux \
+  REEVE_ARCH=X64 \
+  REEVE_DEST="$edge_dir/reeve" \
+  GITHUB_OUTPUT="$edge_dir/output" \
+  GH_FAKE_FIXTURE="$edge_fixture" \
+  GH_FAKE_CALL_LOG="$edge_dir/gh.calls" \
+  COSIGN_FAKE_CALL_LOG="$edge_dir/cosign.calls" \
+  GH_FAKE_EDGE_COMMIT="$edge_commit" \
+  bash "$FETCH_SCRIPT" > "$edge_dir/log" 2>&1
+assert_eq "$(cat "$edge_dir/output")" fetched=true
+[[ -x "$edge_dir/reeve" ]] || fail "edge hit did not install an executable"
+assert_contains "$(cat "$edge_dir/log")" "prerelease is master-$edge_commit"
+assert_contains "$(cat "$edge_dir/gh.calls")" "reeve_${edge_commit}_linux_amd64.tar.gz"
+
 GH_FAKE_API_EMPTY=true
 missing_dir=$(run_fetch missing-release "$commit_ref" "$good_fixture")
 unset GH_FAKE_API_EMPTY
@@ -280,7 +339,7 @@ assert_contains "$(cat "$missing_dir/log")" "no retained prerelease matches comm
 # failure naming both digests.
 bad_checksum_fixture="$test_root/fixtures/bad-checksum"
 cp -R "$good_fixture" "$bad_checksum_fixture"
-printf 'corrupt\n' >> "$bad_checksum_fixture/reeve_linux_amd64.tar.gz"
+printf 'corrupt\n' >> "$bad_checksum_fixture/reeve_${artifact_commit}_linux_amd64.tar.gz"
 bad_checksum_dir=$(run_fetch bad-checksum "$commit_ref" "$bad_checksum_fixture")
 if [[ "$(cat "$bad_checksum_dir/code")" -eq 0 ]]; then
   fail "a digest mismatch on a fresh download must fail the fetch"
@@ -293,14 +352,14 @@ assert_contains "$(cat "$bad_checksum_dir/log")" "expected $sums_digest"
 # Policy row: a verified binary that will not execute -> SOFT fallback with
 # the reason, and nothing is cached.
 noexec_fixture="$test_root/fixtures/noexec"
-make_fixture "$noexec_fixture" "$source_hash"
+make_fixture "$noexec_fixture" "$source_hash" "$commit_ref"
 mkdir -p "$noexec_fixture/payload2"
 printf '#!/usr/bin/env bash\nexit 3\n' > "$noexec_fixture/payload2/reeve"
 chmod +x "$noexec_fixture/payload2/reeve"
-tar -C "$noexec_fixture/payload2" -czf "$noexec_fixture/reeve_linux_amd64.tar.gz" reeve
+tar -C "$noexec_fixture/payload2" -czf "$noexec_fixture/reeve_${commit_ref}_linux_amd64.tar.gz" reeve
 (
   cd "$noexec_fixture" &&
-    sha256sum reeve_linux_amd64.tar.gz source-hash.txt > checksums.txt
+    sha256sum "reeve_${commit_ref}_linux_amd64.tar.gz" source-hash.txt > checksums.txt
 )
 noexec_cached="$test_root/cached-noexec"
 mkdir -p "$noexec_cached"
@@ -319,7 +378,7 @@ fi
 [[ -z "$(ls -A "$noexec_cached" 2>/dev/null)" ]] || fail "a non-executable binary must not be cached: $(ls -A "$noexec_cached")"
 
 wrong_source_fixture="$test_root/fixtures/wrong-source"
-make_fixture "$wrong_source_fixture" "$other_hash"
+make_fixture "$wrong_source_fixture" "$other_hash" "$artifact_commit"
 wrong_source_dir=$(run_fetch wrong-source "$commit_ref" "$wrong_source_fixture")
 assert_eq "$(cat "$wrong_source_dir/output")" fetched=false
 [[ ! -e "$wrong_source_dir/reeve" ]] || fail "wrong source installed a binary"
@@ -337,14 +396,14 @@ assert_contains "$(cat "$fallback_dir/log")" "falling back to source build"
 # download -> stored under ITS tag; the earlier tag's archive is never
 # compared, never deleted.
 edgeA_fixture="$test_root/fixtures/edge-a"
-make_fixture "$edgeA_fixture" "$source_hash"
+make_fixture "$edgeA_fixture" "$source_hash" aaaa
 edgeB_fixture="$test_root/fixtures/edge-b"
-make_fixture "$edgeB_fixture" "$source_hash"
+make_fixture "$edgeB_fixture" "$source_hash" bbbb
 printf 'extra\n' >> "$edgeB_fixture/payload/reeve"
-tar -C "$edgeB_fixture/payload" -czf "$edgeB_fixture/reeve_linux_amd64.tar.gz" reeve
+tar -C "$edgeB_fixture/payload" -czf "$edgeB_fixture/reeve_bbbb_linux_amd64.tar.gz" reeve
 (
   cd "$edgeB_fixture" &&
-    sha256sum reeve_linux_amd64.tar.gz source-hash.txt > checksums.txt
+    sha256sum reeve_bbbb_linux_amd64.tar.gz source-hash.txt > checksums.txt
 )
 edge_cache="$test_root/cached-edge"
 mkdir -p "$edge_cache"
@@ -380,7 +439,7 @@ assert_contains "$(cat "$edge_b2_dir/log")" "Using cached prebuilt archive for m
 if grep -q 'cache-save=true' "$edge_b2_dir/output"; then
   fail "an existing tag B key must not be overwritten"
 fi
-if grep -q "release download master-bbbb --repo reeveops/reeve --pattern reeve_linux_amd64.tar.gz" "$edge_b2_dir/gh.calls"; then
+if grep -q "release download master-bbbb --repo reeveops/reeve --pattern reeve_bbbb_linux_amd64.tar.gz" "$edge_b2_dir/gh.calls"; then
   fail "the second run of the same edge tag must not re-download"
 fi
 

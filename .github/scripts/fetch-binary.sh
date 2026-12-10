@@ -233,7 +233,6 @@ fetch_main() {
       tag="$ref"
       ;;
     edge)
-      asset="reeve_linux_${arch}.tar.gz"
       sums="checksums.txt"
       source_hash_file="source-hash.txt"
       tag=$(gh api "repos/${repo}/releases?per_page=100" \
@@ -242,7 +241,10 @@ fetch_main() {
         fallback "no ${ref}-* prerelease matches this action source (edge build may still be running)"
         return 0
       fi
-      asset="reeve_linux_${arch}.tar.gz"
+      # Edge assets carry the commit's full SHA in the name
+      # (reeve_<sha>_linux_<arch>.tar.gz); the tag is <branch>-<sha>.
+      asset="reeve_${tag#"${ref}-"}_linux_${arch}.tar.gz"
+      echo "Edge ref '$ref': source-matched prerelease is $tag"
       ;;
     commit)
       sums="checksums.txt"
@@ -253,7 +255,10 @@ fetch_main() {
         fallback "no retained prerelease matches commit $ref and this action source"
         return 0
       fi
-      asset="reeve_linux_${arch}.tar.gz"
+      # Edge assets carry the commit's full SHA in the name; the ref here
+      # IS the full commit SHA.
+      asset="reeve_${ref}_linux_${arch}.tar.gz"
+      echo "Commit ref '${ref:0:12}': prerelease is $tag"
       ;;
   esac
 
