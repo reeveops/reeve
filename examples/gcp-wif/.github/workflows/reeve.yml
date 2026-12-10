@@ -15,6 +15,6 @@ jobs:
     uses: reeveops/reeve/.github/workflows/reeve.yml@d31c814640689c2f2e1b0d02d2bc11a80a94faab
     with:
       mode: gitops
-      pulumi_version: "3.262.0"
+      pulumi_version: "3.279.0"
       gcp_workload_identity_provider: ${{ vars.REEVE_GCP_WIF_PROVIDER }}
       gcp_service_account: ${{ vars.REEVE_GCP_SERVICE_ACCOUNT }}
