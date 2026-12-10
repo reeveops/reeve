@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/reeveops/reeve/internal/config/schemas"
@@ -148,5 +149,49 @@ func TestCodeownerApprovers(t *testing.T) {
 	}
 	if codeownerApprovers(nil) != nil {
 		t.Error("nil input should produce no rule")
+	}
+}
+
+// fingerprintVCS adds PR change fingerprints to gateVCS.
+type fingerprintVCS struct {
+	gateVCS
+	prints map[string]string
+	errs   map[string]error
+}
+
+func (f *fingerprintVCS) PRChangeFingerprint(_ context.Context, _ string, head string) (string, error) {
+	if err := f.errs[head]; err != nil {
+		return "", err
+	}
+	return f.prints[head], nil
+}
+
+// An approval on an older commit is kept only when that commit's PR changes
+// are proven identical to HEAD's; a mismatch, an incomplete comparison or an
+// API error leaves it out, which dismisses it.
+func TestGatherGateInputsSameChanges(t *testing.T) {
+	t.Parallel()
+	const head = "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+	sha := func(c byte) string { return strings.Repeat(string(c), 40) }
+	merged, edited, huge, broken := sha('m'), sha('e'), sha('u'), sha('b')
+	v := &fingerprintVCS{
+		gateVCS: gateVCS{reviews: []approvals.Approval{
+			{Source: approvals.SourcePRReview, Approver: "a", CommitSHA: merged, Pinned: true},
+			{Source: approvals.SourcePRReview, Approver: "b", CommitSHA: edited, Pinned: true},
+			{Source: approvals.SourcePRReview, Approver: "c", CommitSHA: huge, Pinned: true},
+			{Source: approvals.SourcePRReview, Approver: "d", CommitSHA: broken, Pinned: true},
+		}},
+		prints: map[string]string{head: "changes", merged: "changes", edited: "other", huge: ""},
+		errs:   map[string]error{broken: errors.New("compare api down")},
+	}
+	pr := &vcs.PR{HeadSHA: head, BaseRef: "main", Author: "alice"}
+	gi, err := gatherGateInputs(context.Background(), v, &schemas.Shared{},
+		vcs.CommentApprovalConfig{}, 7, pr, head, nil, vcs.ChecksGreenOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{merged: true}
+	if len(gi.ApprovalPR.SameChanges) != len(want) || !gi.ApprovalPR.SameChanges[merged] {
+		t.Fatalf("SameChanges = %v, want only the base-merge commit", gi.ApprovalPR.SameChanges)
 	}
 }

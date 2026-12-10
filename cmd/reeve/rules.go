@@ -13,12 +13,14 @@ import (
 
 func newRulesCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "rules", Short: "Inspect approval / precondition rules"}
-	cmd.AddCommand(&cobra.Command{
+	explain := &cobra.Command{
 		Use:   "explain <project/stack>",
 		Short: "Show approval rule resolution trace for a stack",
 		Args:  cobra.ExactArgs(1),
 		RunE:  rulesExplain,
-	})
+	}
+	addApprovalFlags(explain)
+	cmd.AddCommand(explain)
 	return cmd
 }
 
@@ -31,6 +33,9 @@ func rulesExplain(cmd *cobra.Command, args []string) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
+		return err
+	}
 	ref := args[0]
 	appCfg := run.ApprovalsConfigFor(cfg.Shared)
 	resolved := approvals.Resolve(appCfg, ref)
@@ -41,6 +46,11 @@ func rulesExplain(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(w, "  require_all_groups:   %v\n", resolved.RequireAllGroups)
 	fmt.Fprintf(w, "  codeowners:           %v\n", resolved.Codeowners)
 	fmt.Fprintf(w, "  dismiss_on_new_commit: %v\n", resolved.DismissOnNewCommit)
+	binding := string(resolved.Binding)
+	if binding == "" {
+		binding = "unset (standard; sha on fork PRs)"
+	}
+	fmt.Fprintf(w, "  approval_binding:     %s\n", binding)
 	if resolved.Freshness > 0 {
 		fmt.Fprintf(w, "  freshness:            %s\n", resolved.Freshness)
 	}
