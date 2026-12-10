@@ -513,7 +513,8 @@ risks:
 Reeve mitigates the second risk by registering every mapped credential
 value with its central redactor. If an engine prints the exact value,
 Reeve replaces it with `[redacted]` before the output reaches PR comments,
-audit logs, run artifacts, or telemetry. This is why credentials should
+audit logs, run artifacts, telemetry, or the job log. Preview, apply,
+refresh, and drift each install their run redactor on the log handler. This is why credentials should
 cross the auth-provider boundary instead of being inherited ambiently:
 Reeve can contain the environment and knows which literal values must be
 treated as secrets.

@@ -95,6 +95,10 @@ type RefreshOutput struct {
 // It is still a state mutation, so every stack is refreshed under its own
 // lock and the run is audited.
 func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
+	// The invocation redactor covers the log sink for the whole command:
+	// registered credential values mask from the moment they resolve.
+	redactor, releaseRedactor := InstallInvocationRedactor(in.Shared)
+	defer releaseRedactor()
 	start := time.Now()
 	runID := runIdentity("refresh", in.RunNumber, in.RunAttempt, in.CommitSHA)
 
@@ -258,7 +262,6 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			}
 		}
 
-		redactor := BuildRedactor(in.Shared)
 		if !pulumiLoginDone {
 			if loginErr := PulumiLogin(ctx, in.Config, stateEnv, stateSecrets); loginErr != nil {
 				ss.Status = summary.StatusError
