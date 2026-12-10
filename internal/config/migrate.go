@@ -35,7 +35,78 @@ func NewMigrator() *Migrator {
 	m := &Migrator{registry: map[migrationKey]migrationFn{}, rewrites: map[string]rewriteFn{}}
 	m.registry[migrationKey{ConfigType: "notifications", From: 1}] = migrateLegacySlackToChannels
 	m.rewrites["drift"] = rewriteDriftSinksToChannels
+	m.rewrites["shared"] = rewriteUnpinnedToApprovalBinding
 	return m
+}
+
+// rewriteUnpinnedToApprovalBinding replaces shared.yaml's retired
+// allow_unpinned_comment_approvals (shipped in v0.6.0) with approval_binding
+// on approvals.default and every approvals.stacks entry: true becomes
+// standard and false becomes strict_sha, which matches what false did. The loader still accepts the old key
+// with the same mapping. A rule that already sets approval_binding
+// is left for the loader to reject rather than guessing which value wins.
+func rewriteUnpinnedToApprovalBinding(root *yaml.Node) (bool, error) {
+	m := docMapping(root)
+	if m == nil {
+		return false, fmt.Errorf("shared: expected a mapping document")
+	}
+	approvalsNode := mappingValue(m, "approvals")
+	if approvalsNode == nil || approvalsNode.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	var rules []*yaml.Node
+	if d := mappingValue(approvalsNode, "default"); d != nil && d.Kind == yaml.MappingNode {
+		rules = append(rules, d)
+	}
+	if st := mappingValue(approvalsNode, "stacks"); st != nil && st.Kind == yaml.MappingNode {
+		for i := 1; i < len(st.Content); i += 2 {
+			if st.Content[i].Kind == yaml.MappingNode {
+				rules = append(rules, st.Content[i])
+			}
+		}
+	}
+	changed := false
+	for _, r := range rules {
+		oldIdx := -1
+		hasNew := false
+		for i := 0; i < len(r.Content); i += 2 {
+			switch r.Content[i].Value {
+			case "allow_unpinned_comment_approvals":
+				oldIdx = i
+			case "approval_binding":
+				hasNew = true
+			}
+		}
+		if oldIdx < 0 || hasNew {
+			continue
+		}
+		var allow bool
+		if err := r.Content[oldIdx+1].Decode(&allow); err != nil {
+			return false, fmt.Errorf("shared: allow_unpinned_comment_approvals: %w", err)
+		}
+		value := "strict_sha"
+		if allow {
+			value = "standard"
+		}
+		key := scalarNode("approval_binding")
+		key.HeadComment = r.Content[oldIdx].HeadComment
+		key.LineComment = r.Content[oldIdx].LineComment
+		val := scalarNode(value)
+		val.LineComment = r.Content[oldIdx+1].LineComment
+		r.Content[oldIdx], r.Content[oldIdx+1] = key, val
+		changed = true
+	}
+	return changed, nil
+}
+
+// mappingValue returns the value node for key in mapping m, or nil.
+func mappingValue(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // rewriteDriftSinksToChannels renames drift.yaml's retired `sinks:` key
