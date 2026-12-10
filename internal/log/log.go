@@ -11,16 +11,126 @@
 //   - Error:  unrecoverable failures that abort the run. Almost always paired
 //     with returning the error up the stack.
 //
-// No package-level mutable state is exported - callers use slog.Default().
+// The redactor set is package state behind InstallRedactor; callers log via slog.Default().
 package log
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
+
+	"github.com/reeveops/reeve/internal/core/redact"
 )
+
+// Active invocation redactors. Every log record passes through the
+// credential-rule floor and then every installed redactor, so two runs in one
+// process (parallel tests, concurrent drift stacks) never unmask each other.
+var (
+	redactorsMu sync.Mutex
+	redactors   []*redact.Redactor
+	ruleFloor   = redact.NewDefault()
+)
+
+// InstallRedactor adds r to the redactors every log record passes through
+// and returns a func that removes exactly this install. A nil r is a no-op.
+func InstallRedactor(r *redact.Redactor) (release func()) {
+	if r == nil {
+		return func() {}
+	}
+	redactorsMu.Lock()
+	redactors = append(redactors, r)
+	redactorsMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			redactorsMu.Lock()
+			defer redactorsMu.Unlock()
+			for i, cur := range redactors {
+				if cur == r {
+					redactors = append(redactors[:i:i], redactors[i+1:]...)
+					return
+				}
+			}
+		})
+	}
+}
+
+// redactText masks s with the rule floor and every installed redactor.
+func redactText(s string) string {
+	s = ruleFloor.Redact(s)
+	redactorsMu.Lock()
+	active := redactors
+	redactorsMu.Unlock()
+	for _, r := range active {
+		s = r.Redact(s)
+	}
+	return s
+}
+
+// redactValue applies the redactor to a value the sink is about to emit.
+// EVERY kind can leak: errors carry request URLs and configuration, Stringers
+// render operator-controlled text, LogValuers resolve at emit time. Any
+// non-string kind whose text rendering is not already clean is replaced by
+// its redacted string form - a masked log line beats a leaking typed value.
+func redactValue(a slog.Attr) slog.Attr {
+	switch a.Value.Kind() {
+	case slog.KindString:
+		return slog.String(a.Key, redactText(a.Value.String()))
+	case slog.KindGroup:
+		group := a.Value.Group()
+		out := make([]slog.Attr, 0, len(group))
+		for _, ga := range group {
+			out = append(out, redactValue(ga))
+		}
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(out...)}
+	default:
+		// Resolve LogValuers now so their expansion is redacted too; then
+		// render the value to text and mask it. A clean rendering is kept
+		// in its original shape (numbers, durations, bools); anything the
+		// redactor touched becomes its redacted string.
+		text := valueText(a.Value)
+		if masked := redactText(text); masked != text {
+			return slog.String(a.Key, masked)
+		}
+		return a
+	}
+}
+
+// valueText renders an attribute value the way the sink would. Errors
+// render as their message, Stringers as their String(), everything else via
+// fmt.Sprint on the resolved value.
+func valueText(v slog.Value) string {
+	v = v.Resolve()
+	switch v.Kind() {
+	case slog.KindAny:
+		switch any := v.Any().(type) {
+		case error:
+			return any.Error()
+		case fmt.Stringer:
+			return any.String()
+		default:
+			return fmt.Sprint(any)
+		}
+	default:
+		return fmt.Sprint(v.Any())
+	}
+}
+
+// redactRecord copies r with the message and all attribute values passed
+// through the current redactor.
+func redactRecord(r slog.Record) slog.Record {
+	out := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	out.Message = redactText(r.Message)
+	r.Attrs(func(a slog.Attr) bool {
+		out.AddAttrs(redactValue(a))
+		return true
+	})
+	return out
+}
 
 // Level parses a level string (case-insensitive) into a slog.Level. Unknown
 // values fall back to LevelInfo. The empty string also resolves to Info so
@@ -75,6 +185,8 @@ func ParseFormat(name string) Format {
 // red "Error:" - routing normal logs to stdout stops debug traces from looking
 // like failures. When w is non-nil (tests), everything goes to w.
 func Install(w io.Writer, level slog.Level, format Format) *slog.Logger {
+	// Every record passes the credential-rule floor; a run adds its own
+	// redactor with InstallRedactor.
 	opts := &slog.HandlerOptions{Level: level}
 	var h slog.Handler
 	if w != nil {
@@ -91,10 +203,70 @@ func Install(w io.Writer, level slog.Level, format Format) *slog.Logger {
 }
 
 func newHandler(w io.Writer, format Format, opts *slog.HandlerOptions) slog.Handler {
+	var h slog.Handler
 	if format == FormatJSON {
-		return slog.NewJSONHandler(w, opts)
+		h = slog.NewJSONHandler(w, opts)
+	} else {
+		h = slog.NewTextHandler(w, opts)
 	}
-	return slog.NewTextHandler(w, opts)
+	// The sink redacts first: nothing reaching a log line bypasses
+	// internal/core/redact, whatever the caller-level formatting.
+	return &redactingHandler{next: h}
+}
+
+// redactingHandler wraps any slog.Handler and passes every record - message
+// and attribute values - through the invocation-scoped redactor before the
+// underlying handler formats it. Producers still redact at the source where
+// they know the context; this guarantees the sink.
+type redactingHandler struct {
+	next slog.Handler
+	// ops preserves the order of WithAttrs and WithGroup calls. Attributes
+	// stay raw until Handle so secrets registered after logger construction
+	// are masked; replaying the operations also preserves slog's grouping
+	// semantics for attributes attached before and after each group.
+	ops []handlerOp
+}
+
+type handlerOp struct {
+	attrs   []slog.Attr
+	group   string
+	isGroup bool
+}
+
+func (h *redactingHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.next.Enabled(ctx, l)
+}
+
+func (h *redactingHandler) Handle(ctx context.Context, r slog.Record) error {
+	next := h.next
+	for _, op := range h.ops {
+		if op.isGroup {
+			next = next.WithGroup(op.group)
+			continue
+		}
+		attrs := make([]slog.Attr, len(op.attrs))
+		for i, a := range op.attrs {
+			attrs[i] = redactValue(a)
+		}
+		next = next.WithAttrs(attrs)
+	}
+	return next.Handle(ctx, redactRecord(r))
+}
+
+func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	// slog takes ownership of attrs, so retain an immutable copy and defer
+	// redaction until emit time. In particular, do not bake the current secret
+	// set into the underlying handler here.
+	persistent := append([]slog.Attr(nil), attrs...)
+	ops := append([]handlerOp(nil), h.ops...)
+	ops = append(ops, handlerOp{attrs: persistent})
+	return &redactingHandler{next: h.next, ops: ops}
+}
+
+func (h *redactingHandler) WithGroup(name string) slog.Handler {
+	ops := append([]handlerOp(nil), h.ops...)
+	ops = append(ops, handlerOp{group: name, isGroup: true})
+	return &redactingHandler{next: h.next, ops: ops}
 }
 
 // splitHandler routes Warn/Error to err and everything below to out. Both
