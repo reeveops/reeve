@@ -6,6 +6,11 @@
     ":dependencyDashboard",
     "helpers:pinGitHubActionDigests"
   ],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "automerge": true,
+  "platformAutomerge": false,
+  "automergeType": "pr",
   "schedule": ["before 4am on Monday"],
   "labels": ["dependencies"],
   "packageRules": [
@@ -16,13 +21,6 @@
       "groupName": "go-mod non-major"
     },
     {
-      "description": "Pin GitHub Actions by SHA; auto-merge patch/minor bumps.",
-      "matchManagers": ["github-actions"],
-      "pinDigests": true,
-      "matchUpdateTypes": ["minor", "patch", "digest"],
-      "automerge": true
-    },
-    {
       "description": "mise tools: batch updates.",
       "matchManagers": ["mise"],
       "groupName": "mise tools"
@@ -30,7 +28,8 @@
   ],
   "vulnerabilityAlerts": {
     "labels": ["security"],
-    "enabled": true
+    "enabled": true,
+    "minimumReleaseAge": "3 days"
   },
   "osvVulnerabilityAlerts": true
 }
