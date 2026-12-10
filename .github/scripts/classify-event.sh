@@ -113,11 +113,38 @@ accepted_prefix() {
   return 1
 }
 
+# gate_explicit_command <comment|review> applies the bot guard and the
+# association allowlist to an explicit command input on a comment event.
+gate_explicit_command() {
+  local obj="$1" actor_type actor_login association
+  actor_type=$(jq -r --arg o "$obj" '.[$o].user.type // ""' < "$GITHUB_EVENT_PATH")
+  actor_login=$(jq -r --arg o "$obj" '.[$o].user.login // ""' < "$GITHUB_EVENT_PATH")
+  if [[ "$actor_type" == "Bot" || "$actor_login" == *"[bot]" ]]; then
+    printf '%s refused: @%s is a bot (self-trigger guard); only a human may pass command.\n' "${REEVE_INPUT_COMMAND}" "${actor_login}" >&2
+    exit 1
+  fi
+  association=$(jq -r --arg o "$obj" '.[$o].author_association // "NONE"' < "$GITHUB_EVENT_PATH")
+  if ! authorized_association "$association"; then
+    printf '%s refused: @%s has association %s; allowed: %s.\n' "${REEVE_INPUT_COMMAND}" "${actor_login}" "$association" "${REEVE_ALLOWED_ASSOCIATIONS:-OWNER,MEMBER,COLLABORATOR}" >&2
+    exit 1
+  fi
+}
+
 if [[ -n "${REEVE_INPUT_COMMAND:-}" ]]; then
   if [[ "$REEVE_INPUT_COMMAND" == *$'\n'* || "$REEVE_INPUT_COMMAND" == *$'\r'* ]]; then
     printf 'command input must be a single line\n' >&2
     exit 1
   fi
+  # An explicit command used to return before every actor check: the caller
+  # was assumed trusted. On comment events it now passes the same bot and
+  # association gates as a comment command, so an explicit command can no
+  # longer smuggle a run past the authorization a comment command would get.
+  # Other events (workflow_dispatch, schedule, push) keep dispatching
+  # unchanged: their caller is the workflow, not a comment.
+  case "${GITHUB_EVENT_NAME:-}" in
+    issue_comment) gate_explicit_command comment ;;
+    pull_request_review) gate_explicit_command review ;;
+  esac
   run=true
   command="$REEVE_INPUT_COMMAND"
   emit
