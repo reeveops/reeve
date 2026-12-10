@@ -132,6 +132,11 @@ runs:
         REEVE_RUN_ON_APPROVAL: ${{ inputs.run-on-approval }}
         REEVE_ALLOWED_ASSOCIATIONS: ${{ inputs.allowed-associations }}
         REEVE_COMMAND_PREFIXES: ${{ inputs.command-prefix }}
+        # A refused comment command both fails the job and posts the
+        # refusal as a PR reply (the commenter watches the PR, not the job
+        # log). Best effort: a posting failure never changes the refusal
+        # outcome.
+        REEVE_REFUSAL_TOKEN: ${{ inputs.github-token }}
       run: |
         set -euo pipefail
         "$ACTION_PATH/.github/scripts/classify-event.sh"
@@ -420,31 +425,31 @@ runs:
           preview|"run preview")
             if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
               PR_NUMBER=$(jq -r .pull_request.number < "$GITHUB_EVENT_PATH")
-              "$REEVE_BIN" run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+              REEVE_ARGS=(run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             elif [[ "$GITHUB_EVENT_NAME" == "issue_comment" ]]; then
               PR_NUMBER=$(jq -r '.issue.number' < "$GITHUB_EVENT_PATH")
-              "$REEVE_BIN" run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+              REEVE_ARGS=(run preview --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             else
-              "$REEVE_BIN" run preview --local "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+              REEVE_ARGS=(run preview --local "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             fi
             ;;
           approved|"run approved")
             # .pull_request.number on the review path; .issue.number on the
             # issue_comment path (/reeve approve).
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run approved --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=(run approved --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             ;;
           ready|"run ready")
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run ready --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=(run ready --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             ;;
           apply|"run apply")
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run apply --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=(run apply --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             ;;
           refresh|"run refresh")
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run refresh --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=(run refresh --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             ;;
           unlock)
             # PR-scoped lock cleanup: removes this PR from lock holders and
@@ -456,8 +461,34 @@ runs:
             set +e
             UNLOCK_ARGS=()
             if [[ -n "$UNLOCK_REF" ]]; then UNLOCK_ARGS+=("$UNLOCK_REF"); fi
-            UNLOCK_OUT=$("$REEVE_BIN" locks unlock "${UNLOCK_ARGS[@]}" --pr "$PR_NUMBER" "${EXTRA_ARGS[@]}" 2>&1)
-            UNLOCK_STATUS=$?
+            # unlock reads reeve's output after it exits, so reeve runs in the
+            # background instead of through the exec below. bash does not pass
+            # the runner's cancel signal to a child, so the trap forwards it as
+            # TERM. The trap goes in before the launch: a signal that lands
+            # before UNLOCK_PID is set is remembered and forwarded right after.
+            UNLOCK_LOG=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/reeve-unlock.XXXXXX")
+            trap 'rm -f "$UNLOCK_LOG"' EXIT
+            UNLOCK_PID=
+            UNLOCK_CANCEL=
+            UNLOCK_WOKE=
+            trap 'UNLOCK_CANCEL=1; UNLOCK_WOKE=1; if [[ -n "$UNLOCK_PID" ]]; then kill -TERM "$UNLOCK_PID" 2>/dev/null; fi' INT TERM
+            "$REEVE_BIN" locks unlock "${UNLOCK_ARGS[@]}" --pr "$PR_NUMBER" "${EXTRA_ARGS[@]}" > "$UNLOCK_LOG" 2>&1 &
+            UNLOCK_PID=$!
+            if [[ -n "$UNLOCK_CANCEL" ]]; then kill -TERM "$UNLOCK_PID" 2>/dev/null; fi
+            # A trapped signal makes wait return 128+n while reeve is still
+            # stopping. Wait again until a wait ends without the trap firing.
+            # bash keeps the exit status of a finished background child, so the
+            # extra wait returns reeve's real status even if it already exited.
+            UNLOCK_STATUS=
+            until [[ -n "$UNLOCK_STATUS" ]]; do
+              UNLOCK_WOKE=
+              wait "$UNLOCK_PID"
+              UNLOCK_RC=$?
+              if [[ -z "$UNLOCK_WOKE" ]]; then UNLOCK_STATUS=$UNLOCK_RC; fi
+            done
+            trap - INT TERM
+            UNLOCK_OUT=$(cat "$UNLOCK_LOG")
+            rm -f "$UNLOCK_LOG"
             set -e
             printf '%s\n' "$UNLOCK_OUT"
             if [[ $UNLOCK_STATUS -ne 0 && "$UNLOCK_OUT" == *"re-run with --force"* ]]; then
@@ -475,17 +506,23 @@ runs:
             ;;
           pr-help|"run pr-help")
             PR_NUMBER=$(jq -r '.issue.number // 0' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run pr-help --pr "$PR_NUMBER" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=(run pr-help --pr "$PR_NUMBER" "${EXTRA_ARGS[@]}")
             ;;
           "run explain")
             # .issue.number on the issue_comment path; .pull_request.number
             # when a workflow passes command "run explain" on a PR event.
             PR_NUMBER=$(jq -r '.pull_request.number // .issue.number // 0' < "$GITHUB_EVENT_PATH")
-            "$REEVE_BIN" run explain --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=(run explain --pr "$PR_NUMBER" "${HEAD_ARGS[@]}" "${RUN_URL_ARGS[@]}" "${EXTRA_ARGS[@]}")
             ;;
           *)
             CMD_ARGS=()
             read -r -a CMD_ARGS <<< "$CMD"
-            "$REEVE_BIN" "${CMD_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            REEVE_ARGS=("${CMD_ARGS[@]}" "${EXTRA_ARGS[@]}")
             ;;
         esac
+        # Keep this the only place reeve starts, apart from the unlock arm.
+        # bash does not pass the runner's cancel signal to a foreground child,
+        # so a plain foreground call would never see a cancelled job. exec
+        # makes reeve the step process so it gets the signal directly.
+        # TestActionStartsReeveFromOneSite enforces this.
+        exec "$REEVE_BIN" "${REEVE_ARGS[@]}"
