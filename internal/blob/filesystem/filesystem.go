@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/reeveops/reeve/internal/blob"
 )
@@ -102,6 +103,14 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *blob.Metad
 	}
 	defer r.Close()
 
+	// Hold the shard lock in shared mode so the body and version come from one
+	// generation. Readers overlap with each other and wait only for writers.
+	lock, err := acquireShardReadLock(ctx, r, k)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer lock.release()
+
 	f, err := r.Open(osKey(k))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -119,8 +128,10 @@ func (s *Store) Get(ctx context.Context, key string) (io.ReadCloser, *blob.Metad
 		_ = f.Close()
 		return nil, nil, err
 	}
-	// f outlives the root handle deliberately: an *os.File stays valid after
-	// the directory descriptor it was opened from is closed.
+	// f outlives the root handle and the lock release deliberately: an
+	// *os.File stays valid after the directory descriptor it was opened from
+	// is closed, and the bytes behind the handle no longer change once this
+	// read pinned the object's version.
 	return f, &blob.Metadata{ETag: etag, LastModified: st.ModTime().Unix(), Size: st.Size()}, nil
 }
 
@@ -639,7 +650,46 @@ func acquireShardLock(root *os.Root, key string) (*fileLock, error) {
 	return acquireLockPath(root, shardLockPathFor(key))
 }
 
+// acquireShardReadLock takes the shard lock in shared mode. It polls so a
+// stuck writer cannot hold the read past ctx cancellation.
+func acquireShardReadLock(ctx context.Context, root *os.Root, key string) (*fileLock, error) {
+	lockKey := shardLockPathFor(key)
+	f, err := openLockFile(root, lockKey)
+	if err != nil {
+		return nil, err
+	}
+	const poll = 5 * time.Millisecond
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if err == nil {
+			return &fileLock{root: root, key: lockKey, f: f}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
 func acquireLockPath(root *os.Root, lockKey string) (*fileLock, error) {
+	f, err := openLockFile(root, lockKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &fileLock{root: root, key: lockKey, f: f}, nil
+}
+
+func openLockFile(root *os.Root, lockKey string) (*os.File, error) {
 	if err := root.MkdirAll(osKey(lockNamespace), 0o750); err != nil {
 		return nil, err
 	}
@@ -654,14 +704,7 @@ func acquireLockPath(root *os.Root, lockKey string) (*fileLock, error) {
 			break
 		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return &fileLock{root: root, key: lockKey, f: f}, nil
+	return f, err
 }
 
 // compile-time check

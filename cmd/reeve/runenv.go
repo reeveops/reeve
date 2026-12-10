@@ -89,6 +89,9 @@ func loadRunEnvWithoutStore(cmd *cobra.Command) (*runEnv, error) {
 	if err := applyCommentFlags(cmd, cfg.Shared); err != nil {
 		return nil, err
 	}
+	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
+		return nil, err
+	}
 
 	emitters, err := run.BuildAnnotationEmitters(cfg.Observability)
 	if err != nil {
