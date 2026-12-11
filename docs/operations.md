@@ -71,6 +71,23 @@ PR-scoped removal affects only that PR's entries and does not require the admini
 An active holder is refused unless `--force` is supplied; verify the owning apply has stopped before forcing removal.
 
 Administrative `reeve locks unlock api/prod` without `--pr` can clear another PR's holder and is governed by `locking.admin_override`.
+`locking.admin_override.allowed` lists GitHub logins such as `@alice`.
+Team slugs such as `@org/sre-leads` are not expanded and match no one.
+An empty or unset list denies every force-unlock with `force-unlock refused: locking.admin_override.allowed is empty`.
+The actor comes from `--actor`, `$GITHUB_ACTOR`, or `$USER`, so the list guards against mistakes and is not authentication.
+
+Upgrading: before this release an unset list allowed anyone. Add the operators who run `reeve locks unlock <project/stack>` to the list first.
+
+Every forced unlock (admin, `--pr N --force`, or `/reeve unlock --force`) writes two audit entries under `audit/YYYY/MM/DD/`:
+
+| Entry | Written | Contains |
+| --- | --- | --- |
+| `<id>-intent.json`, outcome `force_unlock_intent` | Before any lock changes | Actor, scope (`admin` or `pr`), reason, and the holder about to be cleared, with `hold_started`, `outcome`, and `active` (a started hold is active past its lease) |
+| `<id>.json`, op `force_unlock` | After the unlock | The same fields plus the outcome and any promoted queue entry |
+
+If the intent entry cannot be written, the unlock refuses with `force-unlock refused: audit record could not be written` and changes nothing.
+Restore access to the bucket's `audit/` prefix, then retry.
+
 ### Which holds expire
 
 | Hold | Expires at `locking.ttl`? | Ends when |
