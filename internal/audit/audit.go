@@ -91,7 +91,11 @@ type HolderSnapshot struct {
 	RunID     string `json:"run_id,omitempty"`
 	Actor     string `json:"actor,omitempty"`
 	ExpiresAt string `json:"expires_at,omitempty"`
-	Active    bool   `json:"active"`
+	// HoldStarted and Outcome copy the holder's started-hold state: a
+	// started hold never lapses, so Active stays true past ExpiresAt.
+	HoldStarted bool   `json:"hold_started,omitempty"`
+	Outcome     string `json:"outcome,omitempty"`
+	Active      bool   `json:"active"`
 }
 
 // LockOverride records a forced lock release: the admin force-unlock

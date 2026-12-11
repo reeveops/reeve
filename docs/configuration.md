@@ -74,7 +74,7 @@ retention:
   max_age: 720h                    # default 720h (1 month); 0 disables pruning
 
 locking:
-  ttl: 4h                          # default 4h; also bounds the lease of holders promoted from the queue
+  ttl: 4h                          # default 4h; lease for queued/promoted holds. A started apply's hold never expires.
   queue: fifo                      # v1: fifo (only option)
   admin_override:                  # gates force-unlock (locks unlock without --pr);
     allowed: ["@org/sre-leads"]    # PR-scoped removal (--pr / "/reeve unlock") is

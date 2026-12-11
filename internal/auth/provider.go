@@ -12,6 +12,11 @@ import (
 type Credential struct {
 	// Env vars to set for the engine process.
 	Env map[string]string
+	// PublicEnvKeys names the env vars whose values are safe to show, such as
+	// regions, profile names, and credential file paths. Every other value
+	// in Env is registered as a secret, so a key a provider adds later is
+	// masked until someone lists it here.
+	PublicEnvKeys []string
 	// Kind describes the credential shape for display / lint.
 	Kind string
 	// Source is the provider name that produced this credential.
