@@ -78,6 +78,16 @@ The actor comes from `--actor`, `$GITHUB_ACTOR`, or `$USER`, so the list guards 
 
 Upgrading: before this release an unset list allowed anyone. Add the operators who run `reeve locks unlock <project/stack>` to the list first.
 
+Every forced unlock (admin, `--pr N --force`, or `/reeve unlock --force`) writes two audit entries under `audit/YYYY/MM/DD/`:
+
+| Entry | Written | Contains |
+| --- | --- | --- |
+| `<id>-intent.json`, outcome `force_unlock_intent` | Before any lock changes | Actor, scope (`admin` or `pr`), reason, and the holder about to be cleared, with `hold_started`, `outcome`, and `active` (a started hold is active past its lease) |
+| `<id>.json`, op `force_unlock` | After the unlock | The same fields plus the outcome and any promoted queue entry |
+
+If the intent entry cannot be written, the unlock refuses with `force-unlock refused: audit record could not be written` and changes nothing.
+Restore access to the bucket's `audit/` prefix, then retry.
+
 ### Which holds expire
 
 | Hold | Expires at `locking.ttl`? | Ends when |
