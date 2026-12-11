@@ -740,6 +740,10 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			anyBlocked = true
 			if acquired {
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "gates blocked")
+			} else if otherGateFailed(ss.Gates) && in.Locks != nil {
+				// A run blocked by a non-lock gate loses its queue place, so its
+				// reservation cannot become a ghost holder later.
+				ss.Error = appendNote(ss.Error, dequeueBlockedRun(ctx, in.Locks, s, in.PRNumber, runID, ttl, redactor))
 			}
 			summaries = append(summaries, ss)
 			continue

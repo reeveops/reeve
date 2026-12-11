@@ -64,6 +64,8 @@ reeve locks unlock --pr 123
 
 Lock holders are identified by PR and run ID; a concurrent run of the same PR cannot adopt an unexpired holder.
 Successful apply releases its locks and removes its PR from remaining queue entries.
+An apply blocked only by the lock stays queued and is promoted when the holder finishes.
+An apply blocked by any other gate leaves the queue and says `Removed from the lock queue for <stack>`; re-run `/reeve apply` once that gate passes.
 
 PR-scoped removal affects only that PR's entries and does not require the administrative override policy.
 An active holder is refused unless `--force` is supplied; verify the owning apply has stopped before forcing removal.
