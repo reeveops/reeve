@@ -69,6 +69,7 @@ comments:
   show_gates: true
   style: replace                   # replace (default) | append | section
   stack_view: all                  # all (default) | changed
+  author: ""                       # login reeve writes comments as; empty resolves it (see "comments.author")
 
 retention:
   max_age: 720h                    # default 720h (1 month); 0 disables pruning
@@ -229,6 +230,20 @@ are left in place.
 > Convert to ready for review first. When a draft PR becomes ready, reeve runs `/reeve ready`
 > automatically, notifying for approval if a plan has already succeeded.
 
+### `comments.author`
+
+reeve updates only marker comments written by its own login, so another account's comment is never overwritten.
+The login resolves in this order:
+
+1. `--comment-author`. The workflow sets it, so reeve uses it as-is.
+2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. If reeve cannot list the PR's changed files, it also skips the value.
+3. `github-actions[bot]` when the action runs with the default `github.token` (the action sets `REEVE_TOKEN_IS_DEFAULT=true`).
+4. The login returned by the GitHub `/user` API for the token.
+
+If none resolves, reeve refuses to write comments with `comment write refused: the authenticated comment author could not be determined (set comments.author or --comment-author)`.
+Set `comments.author` when you use a custom token whose `/user` call fails, such as some GitHub App installation tokens. Use the App's bot login, for example `my-app[bot]`.
+To keep the login fixed on PRs that change `.reeve` config, pass `--comment-author` from the workflow instead.
+
 ### `comments.overflow`
 
 What happens when a board exceeds GitHub's 65,536-char comment limit.
@@ -281,6 +296,7 @@ Every `comments` setting has a CLI flag that overrides the config for one run:
 | `--comment-overflow` | `comments.overflow.mode` |
 | `--comment-overflow-split` | `comments.overflow.split` |
 | `--comment-overflow-max-parts` | `comments.overflow.max_parts` |
+| `--comment-author` | `comments.author` |
 
 A flag only takes effect when given, so leaving one off never overwrites your
 config. An unrecognized value is rejected by name rather than falling back to

@@ -113,7 +113,7 @@ func runRefresh(cmd *cobra.Command, _ []string) error {
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
 		}
-		client, cerr := gh.New(ctx, token, parts[0], parts[1])
+		client, cerr := gh.New(ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
 		if cerr != nil {
 			return cerr
 		}

@@ -169,7 +169,7 @@ func runPreview(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
 		}
 		ghStart := time.Now()
-		client, err := gh.New(ctx, token, parts[0], parts[1])
+		client, err := gh.New(ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
 		if err != nil {
 			return err
 		}

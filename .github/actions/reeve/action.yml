@@ -339,6 +339,13 @@ runs:
       env:
         ACTION_PATH: ${{ steps.reeve-hash.outputs.root }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        # The default token always writes comments as github-actions[bot].
+        # Equality identifies it: github-token defaults to github.token, and
+        # secrets.GITHUB_TOKEN is the same value, so both forms compare equal.
+        # Any other token (a PAT or an App token) differs and resolves its
+        # login through /user. format() makes both sides strings, so an
+        # unset input compares as '' and never matches.
+        REEVE_TOKEN_IS_DEFAULT: ${{ inputs.github-token == format('{0}', github.token) && 'true' || 'false' }}
         SLACK_BOT_TOKEN: ${{ inputs.slack-token }}
         REEVE_BIN: ${{ runner.temp }}/reeve-bin/reeve
         REEVE_LOG_LEVEL: ${{ inputs.log-level }}

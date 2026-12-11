@@ -152,7 +152,7 @@ func runDrift(cmd *cobra.Command, bootstrap bool) error {
 	repoFullForOverlap := os.Getenv("GITHUB_REPOSITORY")
 	if tok := os.Getenv("GITHUB_TOKEN"); tok != "" && repoFullForOverlap != "" {
 		if parts := strings.SplitN(repoFullForOverlap, "/", 2); len(parts) == 2 {
-			client, err := gh.New(ctx, tok, parts[0], parts[1])
+			client, err := gh.New(ctx, tok, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
 			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: PR-overlap scan disabled (github client: %v)\n", err)
 			} else {
@@ -253,7 +253,7 @@ func runDrift(cmd *cobra.Command, bootstrap bool) error {
 	var issues notify.IssueClient
 	if tok := os.Getenv("GITHUB_TOKEN"); tok != "" {
 		if parts := strings.SplitN(repoFull, "/", 2); len(parts) == 2 {
-			client, err := gh.New(ctx, tok, parts[0], parts[1])
+			client, err := gh.New(ctx, tok, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
 			if err != nil {
 				// Without a client the github_issue channel is skipped at
 				// build time; say so instead of silently dropping alerts.

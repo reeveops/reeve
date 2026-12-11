@@ -58,11 +58,6 @@ func runApproved(cmd *cobra.Command, _ []string) error {
 	if len(parts) != 2 {
 		return fmt.Errorf("invalid --repo %q (want owner/name)", repoFull)
 	}
-	client, err := gh.New(ctx, token, parts[0], parts[1])
-	if err != nil {
-		return err
-	}
-
 	cfg, err := config.Load(root)
 	if err != nil {
 		return err
@@ -72,6 +67,10 @@ func runApproved(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
+		return err
+	}
+	client, err := gh.New(ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
+	if err != nil {
 		return err
 	}
 

@@ -194,3 +194,30 @@ func TestBoardCommandsCarryCommentFlags(t *testing.T) {
 		t.Fatal("no board command was checked; the command names must have changed")
 	}
 }
+
+// TestCommentAuthorFlagStaysSeparateFromConfig: --comment-author is validated
+// but not merged into comments.author, so the client can trust the two
+// sources differently.
+func TestCommentAuthorFlagStaysSeparateFromConfig(t *testing.T) {
+	cmd, err := flagCmd("--comment-author", "flag-author[bot]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := &schemas.Shared{Comments: schemas.CommentsConfig{Author: "cfg-author[bot]"}}
+	if err := applyCommentFlags(cmd, shared); err != nil {
+		t.Fatal(err)
+	}
+	if shared.Comments.Author != "cfg-author[bot]" {
+		t.Fatalf("the flag must not overwrite comments.author: %+v", shared.Comments)
+	}
+	if got := len(commentAuthorOptions(cmd, shared)); got != 2 {
+		t.Fatalf("want one option per source, got %d", got)
+	}
+	cmd, err = flagCmd("--comment-author", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCommentFlags(cmd, shared); err == nil {
+		t.Fatal("an empty --comment-author must be refused")
+	}
+}
