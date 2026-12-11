@@ -64,6 +64,8 @@ reeve locks unlock --pr 123
 
 Lock holders are identified by PR and run ID; a concurrent run of the same PR cannot adopt an unexpired holder.
 Successful apply releases its locks and removes its PR from remaining queue entries.
+An apply blocked only by the lock stays queued and is promoted when the holder finishes.
+An apply blocked by any other gate leaves the queue and says `Removed from the lock queue for <stack>`; re-run `/reeve apply` once that gate passes.
 
 PR-scoped removal affects only that PR's entries and does not require the administrative override policy.
 An active holder is refused unless `--force` is supplied; verify the owning apply has stopped before forcing removal.
@@ -75,10 +77,46 @@ An empty or unset list denies every force-unlock with `force-unlock refused: loc
 The actor comes from `--actor`, `$GITHUB_ACTOR`, or `$USER`, so the list guards against mistakes and is not authentication.
 
 Upgrading: before this release an unset list allowed anyone. Add the operators who run `reeve locks unlock <project/stack>` to the list first.
-TTL expiry can be handled on acquisition or by `reeve maintenance run` / `reeve locks reap`.
 
-The default TTL is four hours, including promoted reservations; a running apply refreshes its lease.
+### Which holds expire
+
+| Hold | Expires at `locking.ttl`? | Ends when |
+| --- | --- | --- |
+| Promoted from the queue, apply not started | Yes | The PR applies, or the TTL lapses and `reeve maintenance run` / `reeve locks reap` or the next acquire reaps it. |
+| Apply started (the engine call began) | No | The apply releases it on success, or someone runs an explicit unlock. |
+
+The default TTL is four hours.
+A started hold has no opt-out: a crashed runner keeps the stack locked until someone clears it.
+
+### Recover a stack held by a failed apply
+
+A failed, partial, or interrupted apply keeps the lock and records why.
+Other PRs that need the stack see the holder PR, the outcome, the time, and the run URL in their gate refusal.
+
+The holder PR owns the lock. Its next run takes the hold over, so the team that broke the stack can fix it without unlocking first.
+
+1. Run `reeve locks explain <project/stack>` to read the holder and the recorded outcome.
+2. On the holder PR, run `/reeve preview` to see the stack's real state, push the fix, and run `/reeve apply` again.
+   A successful apply releases the lock. If the retry fails again, the PR keeps the lock with the new outcome.
+   If the retry stops before applying (for example, a gate blocks it), the PR still keeps the lock.
+3. To give the stack up without fixing it, clear the hold on purpose:
+   - From the holder PR: `/reeve unlock <project/stack> --force`.
+   - From the CLI: `reeve locks unlock <project/stack> --pr <N> --force`, or `reeve locks unlock <project/stack> --reason "..."` for an actor in `locking.admin_override.allowed`.
+
+A run of the holder PR is refused only while another run of that PR is applying the stack.
+
+### Mixed versions
+
+v0.8.0 and earlier do not read the `hold_started` field.
+They reap a started hold at the TTL and rewrite the lock without it.
+Upgrade every workflow that touches the same bucket, including drift and maintenance jobs, before relying on started holds.
+
+### Bucket outages
+
 If the bucket is unavailable, restore access and inspect the owning run before attempting recovery.
+An apply that cannot mark its hold as started refuses before any engine call:
+`apply refused for <stack>: the lock hold could not be marked persistent (...)`.
+Nothing is applied, the lock is released, and you re-run `/reeve apply` once the store answers.
 
 ## Run attempts and artifacts
 

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/reeveops/reeve/internal/blob"
@@ -138,17 +139,110 @@ func (s *Store) Release(ctx context.Context, project, stack string, pr int, runI
 	return l, err
 }
 
+// ReleaseApplied frees the lock after the holder's apply succeeded,
+// including a started hold. See corelocks.ReleaseApplied.
+func (s *Store) ReleaseApplied(ctx context.Context, project, stack string, pr int, runID string, ttl time.Duration) (corelocks.Lock, error) {
+	l, _, err := s.mutate(ctx, project, stack, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
+		next, err := corelocks.ReleaseApplied(cur, pr, runID, ttl, s.Now())
+		return next, false, err
+	})
+	return l, err
+}
+
+// RefreshLease runs the refresh-only transition with optimistic
+// concurrency. It cannot install a holder or enqueue: when the caller no
+// longer holds the lock the call fails with a *corelocks.LeaseLostError
+// and nothing is written.
+func (s *Store) RefreshLease(ctx context.Context, project, stack string, holder corelocks.Holder, ttl time.Duration) error {
+	l, etag, err := s.Get(ctx, project, stack)
+	if err != nil {
+		return err
+	}
+	_, _, err = s.maintain(ctx, s.key(project, stack), lockSnapshot{lock: l, etag: etag}, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
+		next, ferr := corelocks.RefreshLease(cur, holder.PR, holder.RunID, ttl, s.Now())
+		if ferr != nil {
+			return cur, false, ferr
+		}
+		return next, true, nil
+	})
+	return err
+}
+
+// MarkHeld records that the run's APPLY phase began for holder: the lease
+// no longer bounds the hold (HoldStarted), so expiry and heartbeat failure
+// never free the lock or let another PR acquire. The hold ends only when
+// the apply releases it or an explicit unlock clears it.
+func (s *Store) MarkHeld(ctx context.Context, project, stack string, holder corelocks.Holder) error {
+	l, etag, err := s.Get(ctx, project, stack)
+	if err != nil {
+		return err
+	}
+	_, _, err = s.maintain(ctx, s.key(project, stack), lockSnapshot{lock: l, etag: etag}, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
+		if cur.Holder == nil || cur.Holder.PR != holder.PR || cur.Holder.RunID != holder.RunID {
+			return cur, false, fmt.Errorf("cannot mark hold for %s/%s: lock is not held by PR #%d run %q", project, stack, holder.PR, holder.RunID)
+		}
+		if cur.Holder.HoldStarted {
+			return cur, false, nil // already marked
+		}
+		next := *cur.Holder
+		next.HoldStarted = true
+		cur.Holder = &next
+		cur.UpdatedAt = s.Now().UTC().Format(time.RFC3339)
+		return cur, true, nil
+	})
+	return err
+}
+
+// RecordOutcome leaves the lock held by a run that ENDED without a clean
+// release - failed, partial, or interrupted - and records why: the holder
+// is unchanged (still PR #N with HoldStarted), plus the human-readable
+// outcome, the run URL, the audit record key, and the time. The hold ends
+// only with an explicit unlock.
+func (s *Store) RecordOutcome(ctx context.Context, project, stack string, holder corelocks.Holder, outcome, runURL, auditKey string) error {
+	l, etag, err := s.Get(ctx, project, stack)
+	if err != nil {
+		return fmt.Errorf("record %s for %s/%s: %w", outcome, project, stack, err)
+	}
+	_, _, err = s.maintain(ctx, s.key(project, stack), lockSnapshot{lock: l, etag: etag}, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
+		if cur.Holder == nil || cur.Holder.PR != holder.PR || cur.Holder.RunID != holder.RunID {
+			return cur, false, fmt.Errorf("cannot record %s for %s/%s: lock is no longer held by PR #%d run %q (already released or explicitly unlocked)", outcome, project, stack, holder.PR, holder.RunID)
+		}
+		if cur.Holder.Outcome == outcome && cur.Holder.AuditKey == auditKey {
+			return cur, false, nil // already recorded
+		}
+		next := *cur.Holder
+		next.Outcome = outcome
+		next.RunURL = runURL
+		next.AuditKey = auditKey
+		next.RecordedAt = s.Now().UTC().Format(time.RFC3339)
+		// The run has ended: end its lease so the PR's next run can take
+		// the hold over. The hold itself stays.
+		next.ExpiresAt = next.RecordedAt
+		cur.Holder = &next
+		cur.UpdatedAt = s.Now().UTC().Format(time.RFC3339)
+		return cur, true, nil
+	})
+	return err
+}
+
 // StartHeartbeat spawns a goroutine that refreshes holder's lease every
 // ttl/3 for as long as the work (an engine apply) runs, so an apply longer
-// than locking.ttl is never evicted by the reaper mid-flight. The refresh
-// reuses TryAcquire: same PR + same RunID is an idempotent lease extension.
+// than locking.ttl is never evicted by the reaper mid-flight.
+//
+// The refresh is refresh-ONLY (RefreshLease): a heartbeat can never install
+// a holder or enqueue. When the lease is lost - released, reaped, or
+// force-unlocked mid-operation - the heartbeat reports it once through
+// onLost (reason text describing the observed lock state) and stops
+// refreshing. The caller owns the abort: cancel the engine and fail the
+// operation. A refresh failure that is NOT an ownership loss (the CAS store
+// looks unhealthy) logs a warning and keeps trying - a transient storage
+// error does not kill a running apply, but an ownerless lease may not hide
+// inside one.
 //
 // The heartbeat stops when ctx is cancelled or the returned stop func is
 // called (stop blocks until the goroutine has exited; it is safe to call
-// more than once). A refresh failure logs a warning and keeps trying -
-// repeated failures mean the CAS store is unhealthy, which must be loud but
-// must not kill a running apply.
-func (s *Store) StartHeartbeat(ctx context.Context, project, stack string, holder corelocks.Holder, ttl time.Duration) (stop func()) {
+// more than once).
+func (s *Store) StartHeartbeat(ctx context.Context, project, stack string, holder corelocks.Holder, ttl time.Duration, onLost func(reason string)) (stop func()) {
 	if s == nil || ttl <= 0 {
 		return func() {}
 	}
@@ -159,6 +253,8 @@ func (s *Store) StartHeartbeat(ctx context.Context, project, stack string, holde
 	done := make(chan struct{})
 	exited := make(chan struct{})
 	var once sync.Once
+	lostOnce := sync.Once{}
+	var lastOK atomic.Pointer[time.Time]
 	go func() {
 		defer close(exited)
 		t := time.NewTicker(interval)
@@ -170,14 +266,41 @@ func (s *Store) StartHeartbeat(ctx context.Context, project, stack string, holde
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				_, ok, err := s.TryAcquire(ctx, project, stack, holder, ttl)
+				err := s.RefreshLease(ctx, project, stack, holder, ttl)
 				switch {
-				case err != nil && ctx.Err() == nil:
-					slog.Warn("lock heartbeat refresh failed - CAS store may be unhealthy",
-						"project", project, "stack", stack, "pr", holder.PR, "run_id", holder.RunID, "err", err)
-				case err == nil && !ok:
-					slog.Warn("lock heartbeat: no longer the holder - another party owns this lock",
-						"project", project, "stack", stack, "pr", holder.PR, "run_id", holder.RunID)
+				case err == nil:
+					now := time.Now().UTC()
+					lastOK.Store(&now)
+					// lease extended
+				case ctx.Err() != nil:
+					// The work ended while the refresh was in flight;
+					// nothing left to report.
+					return
+				default:
+					var lost *corelocks.LeaseLostError
+					if errors.As(err, &lost) {
+						// Ownership loss is terminal. Report it once and
+						// stop refreshing - the caller must abort; a
+						// heartbeat cannot (and must not) re-acquire.
+						lostOnce.Do(func() {
+							slog.Warn("lock lost mid-operation; abort requested",
+								"project", project, "stack", stack, "pr", holder.PR,
+								"run_id", holder.RunID, "state", lost.Error())
+							if onLost != nil {
+								onLost(lossReason(lost))
+							}
+						})
+						return
+					}
+					if last := lastOK.Load(); last != nil {
+						slog.Warn("lock heartbeat refresh failed - CAS store may be unhealthy; the hold persists regardless",
+							"project", project, "stack", stack, "pr", holder.PR,
+							"run_id", holder.RunID, "last_successful_refresh", last.UTC().Format(time.RFC3339), "err", err)
+					} else {
+						slog.Warn("lock heartbeat refresh failed - CAS store may be unhealthy; the hold persists regardless (no successful refresh yet)",
+							"project", project, "stack", stack, "pr", holder.PR,
+							"run_id", holder.RunID, "err", err)
+					}
 				}
 			}
 		}
@@ -185,6 +308,21 @@ func (s *Store) StartHeartbeat(ctx context.Context, project, stack string, holde
 	return func() {
 		once.Do(func() { close(done) })
 		<-exited
+	}
+}
+
+// lossReason phrases the observed lock state for the caller's abort message:
+// what remains after the lease was lost.
+func lossReason(lost *corelocks.LeaseLostError) string {
+	switch {
+	case lost.Released:
+		return "released; the lock has no holder"
+	case lost.HeldByPR != 0 && lost.HeldByOtherRun:
+		return fmt.Sprintf("now held by another run of PR #%d", lost.HeldByPR)
+	case lost.HeldByPR != 0:
+		return fmt.Sprintf("now held by PR #%d", lost.HeldByPR)
+	default:
+		return "state unknown at loss detection"
 	}
 }
 
@@ -201,6 +339,11 @@ func holderActive(l corelocks.Lock, pr int, runID string, now time.Time) bool {
 	}
 	if runID != "" && l.Holder.RunID != runID {
 		return false
+	}
+	// A started hold is released only on purpose (--force), whatever its
+	// lease says: the run that failed ended its lease when it recorded why.
+	if l.Holder.HoldStarted {
+		return true
 	}
 	exp, err := time.Parse(time.RFC3339, l.Holder.ExpiresAt)
 	return err == nil && now.Before(exp)
@@ -230,6 +373,24 @@ func (s *Store) unlockSnapshot(ctx context.Context, key string, snapshot lockSna
 			cur.Holder != nil && next.Holder != nil && *cur.Holder == *next.Holder
 		return next, !sameHolder || !slices.Equal(cur.Queue, next.Queue), nil
 	})
+}
+
+// UnlockRun removes only the reservation owned by pr+runID. It deliberately
+// has no active-holder refusal: the caller is the denied run cleaning up its
+// own reservation, which may have been promoted while its gates were running.
+// A different run of the same PR is left untouched, in both holder and queue.
+func (s *Store) UnlockRun(ctx context.Context, project, stack string, pr int, runID string, ttl time.Duration) (corelocks.Lock, error) {
+	l, etag, err := s.Get(ctx, project, stack)
+	if err != nil {
+		return corelocks.Lock{}, err
+	}
+	l, _, err = s.maintain(ctx, s.key(project, stack), lockSnapshot{lock: l, etag: etag}, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
+		next := corelocks.UnlockRun(cur, pr, runID, ttl, s.Now())
+		sameHolder := cur.Holder == nil && next.Holder == nil ||
+			cur.Holder != nil && next.Holder != nil && *cur.Holder == *next.Holder
+		return next, !sameHolder || !slices.Equal(cur.Queue, next.Queue), nil
+	})
+	return l, err
 }
 
 // UnlockPRAll removes pr from holder/queue across every stored lock.
