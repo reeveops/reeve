@@ -74,11 +74,11 @@ retention:
   max_age: 720h                    # default 720h (1 month); 0 disables pruning
 
 locking:
-  ttl: 4h                          # default 4h; also bounds the lease of holders promoted from the queue
+  ttl: 4h                          # default 4h; lease for queued/promoted holds. A started apply's hold never expires.
   queue: fifo                      # v1: fifo (only option)
   admin_override:                  # gates force-unlock (locks unlock without --pr);
-    allowed: ["@org/sre-leads"]    # PR-scoped removal (--pr / "/reeve unlock") is
-    requires_reason: true          # self-service and not gated here
+    allowed: ["@alice", "@bob"]    # GitHub logins. Empty or unset denies everyone.
+    requires_reason: true          # PR-scoped removal (--pr / "/reeve unlock") is not gated here
 
 # Locks require a bucket that ENFORCES conditional writes (If-Match /
 # If-None-Match). Real S3, GCS, Azure Blob, current MinIO/R2, and the

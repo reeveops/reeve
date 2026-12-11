@@ -313,7 +313,8 @@ Semantics (fail closed):
   fallback to the whole secret.
 - Every exported value is registered with the central redactor, so a
   secret that leaks into engine output is scrubbed from logs and PR
-  comments.
+  comments. Secret-manager providers list no public keys, so nothing they
+  export is left readable.
 
 ### AWS Secrets Manager
 
@@ -517,6 +518,19 @@ refresh, and drift each install their run redactor on the log handler. This is w
 cross the auth-provider boundary instead of being inherited ambiently:
 Reeve can contain the environment and knows which literal values must be
 treated as secrets.
+
+Federated and local providers register every env value they export except
+a short list of keys known to hold no secret. A key a provider adds later is
+masked until someone adds it to that list.
+
+| Provider | Values left readable |
+| --- | --- |
+| `aws_oidc` | `AWS_REGION`, `AWS_DEFAULT_REGION` |
+| `gcp_wif` | `GOOGLE_APPLICATION_CREDENTIALS` (a file path) |
+| `azure_federated` | tenant, client, and subscription IDs (`AZURE_*`, `ARM_*`), `AZURE_USE_OIDC` |
+| `aws_profile`, `aws_sso` | `AWS_PROFILE`, `AWS_REGION`, `AWS_DEFAULT_REGION` |
+| `gcloud_adc` | `GOOGLE_APPLICATION_CREDENTIALS` (a file path) |
+| `github_app`, secret managers, `env_passthrough` | none |
 
 Redaction is defense in depth, not a security boundary:
 

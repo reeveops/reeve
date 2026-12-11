@@ -15,7 +15,7 @@ locking:
   ttl: 4h
   queue: fifo
   admin_override:
-    allowed: ["@org/sre-leads"]
+    allowed: ["@alice"]  # GitHub logins; team slugs are not expanded
     requires_reason: true
 
 approvals:
