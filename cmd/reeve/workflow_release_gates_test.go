@@ -5,74 +5,116 @@ import (
 	"testing"
 )
 
+// releaseJobBlock returns the text of one top-level job in release.yml, from
+// its "  <name>:" line to the next top-level job.
+func releaseJobBlock(t *testing.T, data, name string) string {
+	t.Helper()
+	start := strings.Index(data, "\n  "+name+":\n")
+	if start < 0 {
+		t.Fatalf("release.yml has no %s job", name)
+	}
+	start++
+	rest := data[start+len("  "+name+":\n"):]
+	end := len(rest)
+	for _, line := range strings.SplitAfter(rest, "\n") {
+		if len(line) > 2 && line[:2] == "  " && line[2] != ' ' && line[2] != '#' && strings.HasSuffix(strings.TrimSpace(line), ":") {
+			end = strings.Index(rest, line)
+			break
+		}
+	}
+	return data[start : start+len("  "+name+":\n")+end]
+}
+
 // TestReleaseGatesMasterDispatchOnly pins the release trust boundary: a
-// workflow_dispatch release from any ref but master must be refused by the
-// FIRST step - before the tap token, tags, or GoReleaser exist. Tag pushes
-// are the other initiation path and are exempt.
+// workflow_dispatch release on a ref that is neither master nor a version tag
+// must be refused before the check suite, the tap token, tags, or GoReleaser
+// run. A dispatch on a version tag ref is the release run the tag job starts,
+// so it must pass. Tag pushes are the other initiation path.
 func TestReleaseGatesMasterDispatchOnly(t *testing.T) {
 	data := readRepoFile(t, ".github", "workflows", "release.yml")
+	check := releaseJobBlock(t, data, "check")
 
-	refusalStep := strings.Index(data, "- name: Refuse non-master dispatch")
-	if refusalStep < 0 {
-		t.Fatal("release.yml must carry the non-master dispatch refusal step")
+	refusal := strings.Index(check, "- name: Refuse non-master dispatch")
+	if refusal < 0 {
+		t.Fatal("the check job must refuse a dispatch on an unsupported ref")
 	}
-	if !strings.Contains(data, "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'") {
-		t.Fatal("the refusal condition must trigger only for workflow_dispatch on a non-master ref")
+	cond := "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/tags/v')"
+	if !strings.Contains(check, cond) {
+		t.Fatalf("the refusal must trigger only for a dispatch on neither master nor a version tag, want %q", cond)
 	}
-	if !strings.Contains(data, "::error::workflow_dispatch releases require the master ref") {
+	if !strings.Contains(check, "::error::workflow_dispatch releases require the master ref or a version tag ref") {
 		t.Fatal("the refusal must say what was refused and what to do instead")
 	}
+	if run := strings.Index(check, "run: mise run check"); run < 0 || refusal > run {
+		t.Fatalf("the refusal (%d) must run before the check suite (%d)", refusal, run)
+	}
 	// Nothing meaningful may run before the refusal: the first real work is
-	// the tap-token mint.
-	tokenStep := strings.Index(data, "- name: Mint tap token")
-	if tokenStep < 0 || refusalStep > tokenStep {
-		t.Fatalf("the refusal step (%d) must run before any token minting (%d)", refusalStep, tokenStep)
+	// the tap-token mint in the release job, which comes after the check job.
+	if strings.Index(data, "- name: Refuse non-master dispatch") > strings.Index(data, "- name: Mint tap token") {
+		t.Fatal("the refusal must run before any token minting")
 	}
 }
 
 // TestReleaseRunsRepositoryChecks pins the release-evidence gate: the
 // repository's check suite runs in a dedicated minimal-permission job that
-// the release job needs, so a release never starts (never mints a tap
-// token, never touches id-token signing) on a red check. The mise action is
-// commit-pinned like every other external action.
+// both the tag job and the release job need. A red check never pushes a
+// version tag, mints the tap token, or touches id-token signing. The mise
+// action is commit-pinned like every other external action.
 func TestReleaseRunsRepositoryChecks(t *testing.T) {
 	data := readRepoFile(t, ".github", "workflows", "release.yml")
+	check := releaseJobBlock(t, data, "check")
 
-	// The check job exists, runs the repo's suite, and holds only
-	// contents: read.
-	checkJob := strings.Index(data, "  check:")
-	if checkJob < 0 {
-		t.Fatal("release.yml must carry a dedicated check job")
-	}
-	releaseJob := strings.Index(data, "  release:")
-	if releaseJob < 0 || checkJob > releaseJob {
-		t.Fatalf("the check job (%d) must precede the release job (%d)", checkJob, releaseJob)
-	}
-	checkBlock := data[checkJob:releaseJob]
 	for _, want := range []string{
 		"run: mise run check",
-		"permissions:",
-		"contents: read",
+		"permissions:\n      contents: read",
 		"uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b",
 	} {
-		if !strings.Contains(checkBlock, want) {
-			t.Fatalf("check job block missing %q:\n%s", want, checkBlock)
+		if !strings.Contains(check, want) {
+			t.Fatalf("check job missing %q:\n%s", want, check)
 		}
 	}
-	// The check job must not carry signing or write permissions.
-	for _, banned := range []string{"id-token: write", "packages: write", "actions: write", "Mint tap token"} {
-		if strings.Contains(checkBlock, banned) {
-			t.Fatalf("minimal-permission check job must not contain %q:\n%s", banned, checkBlock)
+	for _, banned := range []string{"write", "Mint tap token", "gh workflow run", "git push"} {
+		if strings.Contains(check, banned) {
+			t.Fatalf("minimal-permission check job must not contain %q:\n%s", banned, check)
 		}
 	}
-	// The release job must wait for the check job.
-	if !strings.Contains(data[releaseJob:], "needs: check") {
-		t.Fatal("the release job must declare needs: check")
+	// Every job that pushes a tag or signs must wait for the check job.
+	for _, job := range []string{"tag", "release"} {
+		if !strings.Contains(releaseJobBlock(t, data, job), "\n    needs: check\n") {
+			t.Fatalf("the %s job must declare needs: check", job)
+		}
 	}
-	// The check suite must run before the release tag is minted: the check
-	// job precedes the release job entirely.
-	tagIdx := strings.Index(data, "Resolve release tag")
-	if tagIdx < 0 || checkJob > tagIdx {
-		t.Fatalf("checks (%d) must run before the release tag is minted (%d)", checkJob, tagIdx)
+	// The check job precedes the jobs it gates.
+	checkIdx := strings.Index(data, "\n  check:\n")
+	for _, job := range []string{"tag", "release"} {
+		if idx := strings.Index(data, "\n  "+job+":\n"); idx < checkIdx {
+			t.Fatalf("the check job (%d) must precede the %s job (%d)", checkIdx, job, idx)
+		}
+	}
+}
+
+// TestReleaseTagMustBeOnMaster pins the ref gate for every tag run: a
+// hand-pushed tag and a dispatch on a tag ref both release only a commit
+// that is already on master.
+func TestReleaseTagMustBeOnMaster(t *testing.T) {
+	data := readRepoFile(t, ".github", "workflows", "release.yml")
+	check := releaseJobBlock(t, data, "check")
+
+	step := strings.Index(check, "- name: Refuse a tag outside master")
+	if step < 0 {
+		t.Fatal("the check job must refuse a tag whose commit is not on master")
+	}
+	rest := check[step:]
+	for _, want := range []string{
+		"if: ${{ startsWith(github.ref, 'refs/tags/') }}",
+		`git merge-base --is-ancestor "$GITHUB_SHA" origin/master`,
+		"which is not on master",
+	} {
+		if !strings.Contains(rest, want) {
+			t.Fatalf("tag-on-master step missing %q:\n%s", want, rest)
+		}
+	}
+	if run := strings.Index(check, "run: mise run check"); step > run {
+		t.Fatal("the tag-on-master refusal must run before the check suite")
 	}
 }

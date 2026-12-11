@@ -222,8 +222,17 @@ Its assets are `reeve_<full-sha>_linux_amd64.tar.gz`, `reeve_<full-sha>_linux_ar
 Older edge builds used the 7-character SHA in tags and asset names; if you download edge assets by name outside the action, switch to the full SHA.
 `reeve --version` on an edge build reports `<branch>-<full-sha>` as the version and the full SHA as the commit.
 
-Cache identity includes the source repository/hash, variant, platform, and cache schema; cache publication precedes workload execution.
-Unavailable or unverifiable downloads fall back to a source build, which still requires a functioning toolchain and dependency access.
+Cache identity includes the source repository/hash, variant, platform, resolved release tag, and cache schema; each tag uses an immutable key and cache publication precedes workload execution.
+The cache stores the verified download archive per resolved release tag. If a restore supplies an older tag, a newly resolved archive is still saved under its own key.
+Every run fetches the release's signed checksums and verifies them before using a cached or downloaded archive:
+
+| Result | What happens |
+| --- | --- |
+| Archive digest does not match the verified checksums | The run fails. This is a tamper signal; clear the cache and investigate. |
+| Signature does not verify, or checksums cannot be fetched after three attempts | Source build, with a `::warning::` annotation on the run. |
+| No matching release, missing asset, source-hash mismatch, or the binary fails `reeve --version` | Source build, with the reason in the log. |
+
+A source build is never cached, so the next run pays the toolchain cost again. Source builds still require a functioning toolchain and dependency access.
 
 The cosign signature of the `checksums.txt` must come from the workflow that produced the artifact:
 
@@ -237,7 +246,7 @@ For per-commit artifacts, the resolved release tag determines the branch. A full
 
 A signature from a workflow or ref that is not the artifact kind's required identity is not accepted: the prebuilt binary is never used, and the run falls back to a source build with the reason in the job log - the requested or resolved version, the identity required (`release.yml@refs/tags/<version>` for a version tag, or `edge-build.yml@refs/heads/<master-or-next>` for a per-commit build), the identity the signature actually carries, and the next step. This is the same verification policy the binary fetch applies everywhere else: only a digest mismatch against the verified signed checksums fails the run; a wrong signing identity means a source build for that run.
 
-Breaking: releases up to v0.8.0 inclusive were signed from `refs/heads/master`, so they no longer verify against the per-version-tag identity rule. There is no exception for them: their signature is not accepted and the action builds reeve from source for that run (the reason, including the identity mismatch, is in the job log) - or pin a post-v0.8.0 release.
+Releases up to v0.9.0 were signed from `refs/heads/master`. Their own action code uses the older check, so `reeveops/reeve@v0.9.0` and earlier still use the prebuilt binary. The exact-identity check applies from v0.10.0.
 
 The shared workflow uses the composite action from its own exact commit.
 Its self-reference syntax requires GitHub.com and runner 2.336.0 or newer; use the composite action on GHES until that platform supports self references.

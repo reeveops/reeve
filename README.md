@@ -14,6 +14,11 @@ Preview infrastructure changes in a pull request, review the plan, and apply whe
 - **No Reeve account.** Use your existing GitHub and cloud identities.
 - **MIT licensed.** The project is committed to remaining permissively licensed.
 
+> [!NOTE]
+> Starting with v0.10.0, the action uses a prebuilt binary only if the release run for that exact version tag signed it.
+> Older pins keep working. Upgrade to v0.10.0 to get the stricter check.
+> [Versions and binaries](docs/github-actions.md#versions-and-binaries).
+
 ## See it work
 
 ![Reeve preview showing changes for two OpenTofu stacks](docs/images/preview.jpg)
