@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ func TestZeroChecksOptIn(t *testing.T) {
 		config     bool
 		flag       bool
 		changed    []string
+		listed     int // 0 means len(changed)
 		wantAllow  bool
 		wantIgnore bool
 	}{
@@ -27,16 +29,51 @@ func TestZeroChecksOptIn(t *testing.T) {
 		{name: "non-config file under .reeve", config: true, changed: []string{".reeve/README.md"}, wantAllow: true},
 		{name: "flag with config edit", flag: true, changed: []string{".reeve/shared.yaml"}, wantAllow: true},
 		{name: "flag and config with config edit", config: true, flag: true, changed: []string{".reeve/shared.yaml"}, wantAllow: true},
+		{name: "config on a list at the GitHub cap", config: true, changed: []string{"projects/api/main.ts"}, listed: maxListedPRFiles, wantIgnore: true},
+		{name: "config on a list one under the cap", config: true, changed: []string{"projects/api/main.ts"}, listed: maxListedPRFiles - 1, wantAllow: true},
+		{name: "flag on a list at the GitHub cap", flag: true, changed: []string{"projects/api/main.ts"}, listed: maxListedPRFiles, wantAllow: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			allow, note := zeroChecksOptIn(tc.config, tc.flag, tc.changed)
+			listed := tc.listed
+			if listed == 0 {
+				listed = len(tc.changed)
+			}
+			allow, note := zeroChecksOptIn(tc.config, tc.flag, tc.changed, listed)
 			if allow != tc.wantAllow {
 				t.Fatalf("allow = %v, want %v", allow, tc.wantAllow)
 			}
 			if (note != "") != tc.wantIgnore {
 				t.Fatalf("note = %q, want ignored=%v", note, tc.wantIgnore)
+			}
+		})
+	}
+}
+
+func TestApplyZeroChecksNoteKeepsReadFailureFirst(t *testing.T) {
+	t.Parallel()
+	const note = "preconditions.allow_zero_checks was not used"
+	cases := []struct {
+		name      string
+		in        gateInputs
+		wantFirst string
+	}{
+		{name: "checks denied", in: gateInputs{FailingChecks: []string{"no checks"}}, wantFirst: note},
+		{name: "checks read failed", in: gateInputs{FailingChecks: []string{"checks could not be read"}, ChecksErr: errors.New("api down")}, wantFirst: "checks could not be read"},
+		{name: "checks green", in: gateInputs{ChecksGreen: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gi := tc.in
+			applyZeroChecksNote(&gi, note)
+			first := ""
+			if len(gi.FailingChecks) > 0 {
+				first = gi.FailingChecks[0]
+			}
+			if first != tc.wantFirst {
+				t.Fatalf("first failure = %q, want %q", first, tc.wantFirst)
 			}
 		})
 	}

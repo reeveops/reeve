@@ -291,6 +291,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	if err != nil {
 		return nil, fmt.Errorf("list changed files: %w", err)
 	}
+	listedFiles := len(changed)
 	changed, allOutside := scopeChangedFiles(changed, in.RepoPath)
 	slog.Debug("changed files", "count", len(changed), "files", changed)
 	cm := changeMappingFromConfig(in.Config)
@@ -371,7 +372,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 
 	// 2. Per-stack context: PR + checks + upstream-commits + approvals + CODEOWNERS.
 	preCfg := toPreconditionsConfig(in.Shared)
-	allowZero, zeroNote := zeroChecksOptIn(preCfg.AllowZeroChecks, in.AllowZeroChecks, changed)
+	allowZero, zeroNote := zeroChecksOptIn(preCfg.AllowZeroChecks, in.AllowZeroChecks, changed, listedFiles)
 	gi, err := gatherGateInputs(ctx, in.VCS, in.Shared, in.CommentApproval,
 		in.PRNumber, pr, in.CommitSHA, changed,
 		vcs.ChecksGreenOpts{

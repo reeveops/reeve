@@ -164,12 +164,14 @@ Required checks: no qualifying check runs found on <sha>. Zero checks is not tre
 Upgrading: earlier releases counted zero checks as green.
 A repository where reeve is the only check now needs `allow_zero_checks: true` in `shared.yaml`.
 The PR head can edit this key, so reeve uses it only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
-On a PR that changes reeve config, the key is ignored and the refusal starts with this line:
+On a PR that changes reeve config, reeve ignores the key and the refusal starts with this line:
 
 ```text
 preconditions.allow_zero_checks was not used because this PR changes .reeve/shared.yaml. Merge the config change in its own PR first, or pass --allow-zero-checks in the workflow.
 ```
 
+A PR that lists 3000 or more files can hide a config change past the limit of GitHub's PR files API.
+On such a PR, reeve also ignores the key and says why.
 `--allow-zero-checks` comes from the workflow file and applies on every PR.
 
 ### `apply.trigger`

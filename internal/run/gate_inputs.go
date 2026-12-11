@@ -231,14 +231,20 @@ func codeownerApprovers(resolved map[string][]string) []string {
 // required-checks gate. The PR head can edit preconditions.allow_zero_checks
 // to turn the gate off for itself. The config value counts only when the PR
 // changes no .reeve config file. The `--allow-zero-checks` flag
-// comes from the workflow and always counts. note is non-empty when the
-// config value was set and ignored.
-func zeroChecksOptIn(fromConfig, fromFlag bool, changed []string) (allow bool, note string) {
+// comes from the workflow and always counts. listed is the length of the
+// PR file list before scoping. note is non-empty when the config value was
+// set and ignored.
+func zeroChecksOptIn(fromConfig, fromFlag bool, changed []string, listed int) (allow bool, note string) {
 	if fromFlag {
 		return true, ""
 	}
 	if !fromConfig {
 		return false, ""
+	}
+	if listed >= maxListedPRFiles {
+		return false, fmt.Sprintf(
+			"preconditions.allow_zero_checks was not used because this PR lists %d or more files, and GitHub returns at most %d. A .reeve config change can be past that limit. Split the PR, or pass --allow-zero-checks in the workflow.",
+			maxListedPRFiles, maxListedPRFiles)
 	}
 	if edited := reeveConfigEdits(changed); len(edited) > 0 {
 		return false, fmt.Sprintf(
@@ -247,6 +253,10 @@ func zeroChecksOptIn(fromConfig, fromFlag bool, changed []string) (allow bool, n
 	}
 	return true, ""
 }
+
+// maxListedPRFiles is the most files GitHub's PR files API returns. A list
+// of this length can be cut short, so it cannot show that config is unchanged.
+const maxListedPRFiles = 3000
 
 // reeveConfigEdits returns the changed paths that are reeve config files.
 // changed is relative to the reeve root, where the .reeve directory lives.
@@ -268,7 +278,8 @@ func applyZeroChecksNote(gi *gateInputs, note string) {
 		return
 	}
 	slog.Warn(note)
-	if !gi.ChecksGreen {
+	// A failed checks read is the real reason. Leave it first.
+	if !gi.ChecksGreen && gi.ChecksErr == nil {
 		gi.FailingChecks = append([]string{note}, gi.FailingChecks...)
 	}
 }

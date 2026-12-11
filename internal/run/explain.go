@@ -90,6 +90,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list changed files: %w", err)
 	}
+	listedFiles := len(changed)
 	changed, _ = scopeChangedFiles(changed, in.RepoPath)
 	cm := changeMappingFromConfig(in.Config)
 	target := discovery.AffectedDetailed(declared, changed, cm).Stacks
@@ -153,7 +154,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 	// a failed read of a gate input degrades that gate to "could not be
 	// evaluated" instead of killing the whole report - the commenter asking
 	// "why?" still gets an answer for everything that could be read.
-	allowZero, zeroNote := zeroChecksOptIn(preCfg.AllowZeroChecks, in.AllowZeroChecks, changed)
+	allowZero, zeroNote := zeroChecksOptIn(preCfg.AllowZeroChecks, in.AllowZeroChecks, changed, listedFiles)
 	gi, err := gatherGateInputs(ctx, in.VCS, in.Shared, in.CommentApproval,
 		in.PRNumber, pr, commitSHA, changed,
 		vcs.ChecksGreenOpts{

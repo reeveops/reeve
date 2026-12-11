@@ -37,6 +37,7 @@ run-layer redactor before reaching gate traces, logs, or comments.
 The PR head can edit `preconditions.allow_zero_checks`.
 Reeve MUST use the config value only when the PR changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
 When the PR changes one, the value MUST be ignored and logged, and the refusal MUST name the ignored key and the changed files.
+GitHub lists at most 3000 PR files. When the list reaches that limit, reeve MUST ignore the value and say why, because a config change can be past the limit.
 The `--allow-zero-checks` flag comes from the workflow and MUST apply on every PR.
 
 #### Scenario: A PR sets allow_zero_checks in its own config
@@ -51,3 +52,10 @@ The `--allow-zero-checks` flag comes from the workflow and MUST apply on every P
 - **GIVEN** a commit with zero checks, a PR that changes `.reeve/shared.yaml`, and `--allow-zero-checks` in the workflow
 - **WHEN** the required-checks gate evaluates
 - **THEN** the gate passes
+
+#### Scenario: A PR at the file-list limit
+
+- **GIVEN** `preconditions.allow_zero_checks: true`, a commit with zero checks, and a PR whose file list has 3000 entries
+- **WHEN** the required-checks gate evaluates
+- **THEN** the apply is denied
+- **AND** the refusal says the PR lists 3000 or more files

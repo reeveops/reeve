@@ -53,9 +53,9 @@ Valid `on:` values, in lifecycle order:
 | `drift_ongoing` | drift | Still drifted since the last run |
 | `drift_resolved` | drift | Was drifted, now clean |
 | `check_failed` | drift | Drift check errored |
+| `check_recovered` | drift | First successful check after a failed one — the all-clear for `check_failed`. Channels subscribed to `check_failed` receive it implicitly where resolution matters (`pagerduty` resolves the incident, `github_issue` closes the issue) |
 
 A run whose gates deny every stack sends neither `approved` nor `applying`. The gate comment names the gate.
-| `check_recovered` | drift | First successful check after a failed one — the all-clear for `check_failed`. Channels subscribed to `check_failed` receive it implicitly where resolution matters (`pagerduty` resolves the incident, `github_issue` closes the issue) |
 
 Unknown names in `on:` fail `reeve lint` / config load. A channel with an
 empty `on:` list draws a warning — it will never fire (exceptions: a Slack
