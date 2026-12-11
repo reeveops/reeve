@@ -5,6 +5,7 @@ package preconditions
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -57,8 +58,13 @@ type GateResult struct {
 
 // Config carries the user-configurable surface from shared.yaml.
 type Config struct {
-	RequireUpToDate         bool
-	RequireChecksPassing    bool
+	RequireUpToDate      bool
+	RequireChecksPassing bool
+	// AllowZeroChecks opts a repository into treating zero observed checks
+	// as passing (repos where reeve is the only check). Default is a
+	// denial - the adapter reports zero evidence as not-green; this config
+	// feeds the opt-out into the checks opts.
+	AllowZeroChecks         bool
 	PreviewFreshness        time.Duration // 0 disables the gate
 	PreviewMaxCommitsBehind int
 	// FailOnForkPRs: if true, apply is denied on fork PRs with no opt-in.
@@ -78,6 +84,10 @@ type Inputs struct {
 	UpToDate         bool
 	CommitsBehind    int
 	ChecksGreen      bool
+	// ChecksFailures carries the adapter's failing-check detail (or the
+	// zero-evidence refusal) so the gate reason names what actually failed
+	// instead of a bare "not passing".
+	ChecksFailures []string
 
 	// Preview artifact state.
 	HasFreshPreview  bool
@@ -94,6 +104,10 @@ type Inputs struct {
 	// Lock acquirability.
 	LockAcquirable  bool
 	LockBlockedByPR int // if not acquirable, the holder PR number (0 if none)
+	// LockHoldReason is why the lock is held (holder PR, recorded outcome,
+	// run URL, audit record key) rendered from the lock's holder. The gate
+	// appends it to the refusal so everyone meeting the lock sees the reason.
+	LockHoldReason string
 
 	// Freeze windows: true if currently in a freeze that blocks this stack.
 	InFreeze   bool
@@ -231,6 +245,9 @@ func evalGateBase(g GateID, cfg Config, in Inputs) GateResult {
 		if in.ChecksGreen {
 			return pass(g, "required checks passing")
 		}
+		if len(in.ChecksFailures) > 0 {
+			return fail(g, strings.Join(in.ChecksFailures, "; "))
+		}
 		return fail(g, "required checks are not passing")
 
 	case GatePreviewOK:
@@ -278,7 +295,11 @@ func evalGateBase(g GateID, cfg Config, in Inputs) GateResult {
 			return pass(g, "lock is acquirable")
 		}
 		if in.LockBlockedByPR > 0 {
-			return fail(g, fmt.Sprintf("blocked by lock held by PR #%d", in.LockBlockedByPR))
+			reason := fmt.Sprintf("blocked by lock held by PR #%d", in.LockBlockedByPR)
+			if in.LockHoldReason != "" {
+				reason += " - " + in.LockHoldReason
+			}
+			return fail(g, reason)
 		}
 		return fail(g, "lock not acquirable")
 

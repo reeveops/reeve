@@ -67,7 +67,11 @@ func (p *Provider) Acquire(ctx context.Context) (*auth.Credential, error) {
 		"AZURE_USE_OIDC":        "true",
 	}
 	return &auth.Credential{
-		Env: env, Kind: "azure-aad", Source: p.name, ExpiresAt: expiresAt,
+		Env: env,
+		// The two access tokens are credentials; tenant/client/subscription
+		// IDs identify the principal and stay readable in output.
+		PublicEnvKeys: []string{"AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_SUBSCRIPTION_ID", "ARM_TENANT_ID", "ARM_CLIENT_ID", "ARM_SUBSCRIPTION_ID", "AZURE_USE_OIDC"},
+		Kind:          "azure-aad", Source: p.name, ExpiresAt: expiresAt,
 	}, nil
 }
 

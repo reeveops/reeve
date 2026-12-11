@@ -222,8 +222,17 @@ Its assets are `reeve_<full-sha>_linux_amd64.tar.gz`, `reeve_<full-sha>_linux_ar
 Older edge builds used the 7-character SHA in tags and asset names; if you download edge assets by name outside the action, switch to the full SHA.
 `reeve --version` on an edge build reports `<branch>-<full-sha>` as the version and the full SHA as the commit.
 
-Cache identity includes the source repository/hash, variant, platform, and cache schema; cache publication precedes workload execution.
-Unavailable or unverifiable downloads fall back to a source build, which still requires a functioning toolchain and dependency access.
+Cache identity includes the source repository/hash, variant, platform, resolved release tag, and cache schema; each tag uses an immutable key and cache publication precedes workload execution.
+The cache stores the verified download archive per resolved release tag. If a restore supplies an older tag, a newly resolved archive is still saved under its own key.
+Every run fetches the release's signed checksums and verifies them before using a cached or downloaded archive:
+
+| Result | What happens |
+| --- | --- |
+| Archive digest does not match the verified checksums | The run fails. This is a tamper signal; clear the cache and investigate. |
+| Signature does not verify, or checksums cannot be fetched after three attempts | Source build, with a `::warning::` annotation on the run. |
+| No matching release, missing asset, source-hash mismatch, or the binary fails `reeve --version` | Source build, with the reason in the log. |
+
+A source build is never cached, so the next run pays the toolchain cost again. Source builds still require a functioning toolchain and dependency access.
 
 The shared workflow uses the composite action from its own exact commit.
 Its self-reference syntax requires GitHub.com and runner 2.336.0 or newer; use the composite action on GHES until that platform supports self references.

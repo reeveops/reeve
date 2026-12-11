@@ -80,19 +80,76 @@ func TestApplyFailedStackSetsFailedOutput(t *testing.T) {
 		t.Fatalf("failure is not blocked: %+v", out)
 	}
 
-	// Lock must have been released after the failed stack.
+	// A failed apply leaves its lock HELD with the reason: a lock held by
+	// an apply never lapses on its own - released only by a successful
+	// apply or an explicit unlock.
 	l, _, err := in.Locks.Get(ctx, "api", "prod")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Holder != nil {
-		t.Fatalf("lock must be released after engine failure: %+v", l.Holder)
+	if l.Holder == nil || !l.Holder.HoldStarted {
+		t.Fatalf("the failed stack's lock must stay held: %+v", l.Holder)
+	}
+	if l.Holder.Outcome != "failed" {
+		t.Fatalf("hold outcome = %q, want failed: %+v", l.Holder.Outcome, l.Holder)
+	}
+	if l.Holder.RunURL == "" || l.Holder.AuditKey == "" || l.Holder.RecordedAt == "" {
+		t.Fatalf("the hold must carry the run URL, the audit key, and a timestamp: %+v", l.Holder)
+	}
+	if !strings.Contains(l.Holder.AuditKey, "apply-7-abc1234def5678") {
+		t.Fatalf("audit key must name this run: %+v", l.Holder)
+	}
+
+	// The failure notice reaches the PR.
+	if !strings.Contains(fv.allComments(), "STILL HELD") {
+		t.Fatalf("the PR must carry the held-lock notice: %s", fv.allComments())
 	}
 
 	// Audit records the failed outcome.
 	e := readAuditEntry(t, store)
 	if e.Outcome != "failed" {
 		t.Fatalf("audit outcome = %q, want failed", e.Outcome)
+	}
+}
+
+func TestApplyRedactsFailingCheckNamesInGateAndComment(t *testing.T) {
+	ctx := context.Background()
+	engine := &failEngine{bgEngine: bgEngine{enum: []discovery.Stack{{Project: "api", Path: "projects/api", Name: "prod", Env: "prod"}}}}
+	secret := "ghp_" + strings.Repeat("A", 36)
+	fv := &bgVCS{
+		changed:       []string{"projects/api/main.ts"},
+		headSHA:       bgSHA,
+		failingChecks: []string{"credential-scan/" + secret + " failed"},
+	}
+	store, _ := filesystem.New(t.TempDir())
+	in := plainApplyInput(t, engine, fv, store)
+	requireChecks := true
+	in.Shared.Preconditions.RequireChecksPassing = &requireChecks
+
+	out, err := Apply(ctx, in)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !out.Blocked || len(engine.applied) != 0 {
+		t.Fatalf("failing checks must block before apply: output=%+v applied=%v", out, engine.applied)
+	}
+	var gateReason string
+	for _, g := range out.Stacks[0].Gates {
+		if g.Gate == "checks_green" {
+			gateReason = g.Reason
+		}
+	}
+	for sink, text := range map[string]string{
+		"gate reason":            gateReason,
+		"returned apply comment": out.CommentBody,
+		"posted apply comment":   fv.allComments(),
+	} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("credential-shaped check name leaked into %s: %s", sink, text)
+		}
+		if !strings.Contains(text, "credential-scan/[redacted] failed") {
+			t.Fatalf("%s lost the masked check detail: %s", sink, text)
+		}
 	}
 }
 

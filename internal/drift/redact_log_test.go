@@ -53,8 +53,8 @@ func TestDriftRunLogsMaskedRegisteredSecret(t *testing.T) {
 	eng := &logSecretDriftEngine{scriptEngine: scriptEngine{results: []scriptResult{}}}
 	eng.secret, eng.plain = secret, plain
 	eng.stacks = []discovery.Stack{{Project: "p", Name: "s", Path: "p/s"}}
-	resolver := func(_ context.Context, _ string) (map[string]string, func(), error) {
-		return map[string]string{"REEVE_TEST_CREDENTIAL": secret}, func() {}, nil
+	resolver := func(_ context.Context, _ string) (map[string]string, map[string]struct{}, func(), error) {
+		return map[string]string{"REEVE_TEST_CREDENTIAL": secret}, map[string]struct{}{secret: {}}, func() {}, nil
 	}
 	opts := Options{
 		Engine:       eng,
