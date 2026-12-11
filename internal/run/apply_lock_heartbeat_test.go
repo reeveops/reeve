@@ -75,7 +75,11 @@ func TestApplyHeartbeatsLaterStackLockFromGateAcquisition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const ttl = time.Second
+	// Lock timestamps are whole seconds, so a refresh can set an expiry up to
+	// 1s short of now+ttl. The heartbeat refreshes every ttl/3; ttl must give
+	// ttl/3 + 1s well under ttl, or the lease lapses between refreshes on a
+	// slow (-race) runner and the competitor wins. 3s leaves a 1s margin.
+	const ttl = 3 * time.Second
 	engine := &gateLeaseEngine{
 		bgEngine: bgEngine{enum: []discovery.Stack{
 			{Project: "api", Path: "projects/api", Name: "prod", Env: "prod"},
