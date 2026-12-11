@@ -2,55 +2,42 @@
 
 ## Why
 
-`UpsertComment` matched ANY comment whose body contained the marker and
-rewrote it. A foreign comment that merely quotes the marker (e.g. a
-maintainer quoting reeve's board, a template with the hidden comment in it)
-was overwritten - destroying someone else's text under reeve's name.
+`UpsertComment` matched any comment whose body contained the marker and rewrote it.
+A comment that quotes the marker, such as a maintainer quoting reeve's board, was overwritten.
+Someone else's text was replaced under reeve's name.
 
 ## What
 
-The VCS adapter requires the marker AND the authenticated author: a marker
-comment may be edited only when its author is the account the token
-authenticates as (the existing `authenticatedCommentAuthor` resolution,
-including the `github-actions[bot]` fallback). A foreign marker comment is
-left alone and logged with its author; reeve creates its own comment
-instead. Identity resolution failing fails the upsert closed - without it
-reeve cannot tell its own comments from anyone else's, so nothing is edited
-or created.
+The GitHub adapter edits a marker comment only when the comment's author is reeve's own login.
+A marker comment by another author is left alone and logged with its author, and reeve creates its own comment.
+Login comparison is case-insensitive, as GitHub logins are.
+
+The adapter resolves its login in this order:
+
+1. `--comment-author`, which the workflow sets.
+2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
+3. `github-actions[bot]`, when the action reports that `github-token` is the runner's default `github.token`.
+4. The login the GitHub `/user` API returns for the token.
+
+The PR head can edit `comments.author`. Without a check, a PR that names another account there makes reeve edit that account's comments.
+The adapter lists the PR's changed files before it uses the value.
+It skips the value when any `.reeve` config file changed or the listing fails.
+
+When no source resolves, the write is refused with a typed error that names `comments.author` and `--comment-author`.
+The adapter never guesses a login, because a wrong login posts a duplicate comment on every run.
+
+The commands pass both settings to the client as constructor options, not through the process environment.
 
 ## Scope
 
-- `internal/vcs/github/client.go` (`upsertCommentLocked` author gate).
+- `internal/vcs/github/client.go`: the author check, the resolution order, and the constructor options.
+- `cmd/reeve`: every GitHub client receives the author options. `ready`, `pr-help`, and `explain` register `--comment-author`.
+- `.github/actions/reeve/action.yml`: sets `REEVE_TOKEN_IS_DEFAULT`.
+- `docs/configuration.md` and `docs/github-actions.md`.
 
 ## Impact
 
-- No config change.
-- One duplicate comment appears if the token identity changes between runs.
-
-**Follow-ups (review):** the author is resolved through `/user` ONLY - the
-old `github-actions[bot]` guess is gone: it was wrong for GitHub App
-installation tokens (whose bot is `<slug>[bot]`, not
-`github-actions[bot]`), and a wrong author makes every upsert post a
-duplicate comment forever. When the identity cannot be resolved, the write
-is refused with a typed error naming the fix, logged loudly. The explicit
-escape hatch: `comments.author` in shared yaml and the `--comment-author`
-CLI flag (every repo command), declaring the login the token writes as and
-bypassing `/user` resolution entirely. No new keys were needed for the
-match-author rule itself.
-
-**Second-round follow-up:** the removed `github-actions[bot]` fallback broke
-the DEFAULT Actions setup: with the runner's default `github.token` the
-identity now resolves by KNOWING, not guessing - the composite action sees
-when its github-token input equals `github.token` and passes
-`REEVE_TOKEN_IS_DEFAULT=true`; the client then uses
-`github-actions[bot]` without consulting `/user`. Custom tokens still
-resolve through `/user` and refuse with the typed error on failure. The
-unused `SetCommentAuthor` was removed; the operator setting threads through
-the shared flag seam (`REEVE_COMMENT_AUTHOR`), with precedence operator
-setting > default-token author > `/user`.
-
-**Third-round follow-up:** `ready`, `pr-help`, and `explain` now register
-`--comment-author` and apply config/flag overrides before constructing the
-GitHub client through one shared helper. Upsert author matching uses
-case-insensitive login comparison, matching deletion and GitHub's login
-semantics, so case-only differences do not create duplicate boards.
+- New optional key `comments.author` and flag `--comment-author`. Both are empty by default.
+- The default Actions token needs no configuration.
+- A custom token whose `/user` call fails needs `comments.author` or `--comment-author`. Without either, reeve refuses to write comments.
+- One duplicate comment appears if the token's login changes between runs.

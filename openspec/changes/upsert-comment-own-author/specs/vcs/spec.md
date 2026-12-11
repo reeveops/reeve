@@ -4,74 +4,77 @@
 
 ### Requirement: Comment upserts edit only reeve's own comments
 
-A marker-based comment upsert MUST edit a comment only when the comment's
-author is the account whose token the adapter authenticates as. Login
-comparison MUST be case-insensitive because GitHub logins are
-case-insensitive. A comment by another author that contains the marker MUST be
-left alone, logged with its author, and answered by creating reeve's own
-comment.
+A marker-based comment upsert MUST edit a comment only when the comment's author is reeve's own login.
+Login comparison MUST be case-insensitive.
+A comment by another author that contains the marker MUST be left alone and logged with its author.
+Reeve MUST then create its own comment.
 
-The token identity is resolved in this precedence, highest first:
+The adapter MUST resolve its login in this order, highest first:
 
-1. the operator setting (`comments.author`, `--comment-author`),
-2. the action-supplied default-token author: when the action's github-token
-   input IS the runner's default `github.token`, the author is
-   `github-actions[bot]` - known from the token kind, never resolved through
-   `/user`,
-3. `/user` (user tokens return the user; App installation tokens return
-   `<slug>[bot]`).
+1. `--comment-author`.
+2. `comments.author`, only when the PR changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
+3. `github-actions[bot]`, when the action reports that `github-token` is the runner's default `github.token`. The adapter MUST NOT call `/user` in this case.
+4. The login that `/user` returns for the token.
 
-The adapter MUST NOT guess an identity. When none of these resolve, the
-upsert MUST fail closed: no comment is edited or created, and the failure
-MUST be typed and name the setting that fixes it.
+The adapter MUST skip `comments.author` when the PR's changed files cannot be listed.
+It MUST log the reason when it skips the value.
 
-Every command that constructs a GitHub client for PR comments, including
-`ready`, `pr-help`, and `explain`, MUST apply the operator setting before
-client construction so the precedence above is honored.
+The adapter MUST NOT guess a login.
+When no source resolves, the upsert MUST fail closed. No comment is edited or created.
+The failure MUST be typed and MUST name `comments.author` and `--comment-author`.
+
+Every command that builds a GitHub client MUST pass both settings to the client at construction.
 
 #### Scenario: A foreign comment quoting the marker
 
-- **GIVEN** a PR comment authored by a maintainer whose body contains one of
-  reeve's markers
+- **GIVEN** a PR comment by a maintainer whose body contains one of reeve's markers
 - **WHEN** the adapter upserts a board under that marker
-- **THEN** the foreign comment is unchanged
-- **AND** reeve creates its own comment and logs that it left the foreign
-  one alone with its author
+- **THEN** the maintainer's comment is unchanged
+- **AND** reeve creates its own comment and logs the other author
+
+#### Scenario: A PR names another account in its own config
+
+- **GIVEN** `comments.author: victim` in a `.reeve/shared.yaml` that the PR changes
+- **AND** a marker comment written by `victim`
+- **WHEN** the adapter upserts that marker
+- **THEN** the adapter skips `comments.author` and logs `comments.author not used`
+- **AND** the comment by `victim` is unchanged
+
+#### Scenario: comments.author on a PR that leaves config alone
+
+- **GIVEN** `comments.author: reeve-bot[bot]` and a PR that changes no `.reeve` config file
+- **WHEN** the adapter upserts a marker comment written by `reeve-bot[bot]`
+- **THEN** the adapter edits that comment
+
+#### Scenario: The changed files cannot be listed
+
+- **GIVEN** `comments.author` is set and the PR file listing fails
+- **WHEN** the adapter upserts a marker comment
+- **THEN** the adapter skips `comments.author` and continues with the next source
+
+#### Scenario: The flag outranks config
+
+- **GIVEN** `--comment-author reeve-bot[bot]` and `comments.author: other[bot]`
+- **WHEN** the adapter upserts a marker comment
+- **THEN** it matches `reeve-bot[bot]` and does not list the PR's files
 
 #### Scenario: The default Actions token with no configuration
 
-- **GIVEN** the action's github-token input is the runner's default
-  `github.token` and no operator setting exists
+- **GIVEN** `github-token` is the runner's default `github.token` and no author setting exists
 - **WHEN** the adapter upserts a marker comment
-- **THEN** the author is `github-actions[bot]` and reeve's own comment is
-  edited without consulting `/user`
+- **THEN** the login is `github-actions[bot]`
+- **AND** the adapter edits reeve's own comment without calling `/user`
 
-#### Scenario: A custom token whose identity cannot be resolved
+#### Scenario: A custom token whose login cannot be resolved
 
-- **GIVEN** a custom token, no operator setting, and a failing `/user`
+- **GIVEN** a custom token, no author setting, and a failing `/user`
 - **WHEN** the adapter upserts a marker comment
-- **THEN** the upsert fails with the typed refusal naming
-  `comments.author` / `--comment-author`
+- **THEN** the upsert fails with the typed refusal naming `comments.author` and `--comment-author`
 - **AND** no comment is edited or created
-
-#### Scenario: An explicit setting wins in both cases
-
-- **GIVEN** an operator setting exists
-- **WHEN** the token is the default Actions token or a custom token with a
-  failing `/user`
-- **THEN** upserts match against the declared author in both cases and
-  `/user` is not consulted
 
 #### Scenario: GitHub returns a different login case
 
-- **GIVEN** the declared or resolved author is `reeve-bot[bot]`
+- **GIVEN** the resolved login is `reeve-bot[bot]`
 - **AND** the existing marker comment's author is `Reeve-Bot[bot]`
 - **WHEN** the adapter upserts that marker
-- **THEN** it edits the existing comment rather than creating a duplicate
-
-#### Scenario: A PR command loads the operator setting
-
-- **GIVEN** `comments.author` in config or a `--comment-author` flag
-- **WHEN** `ready`, `pr-help`, or `explain` constructs its GitHub client
-- **THEN** the client receives the configured author, with the flag winning
-  over config, before any default-token or `/user` resolution
+- **THEN** it edits the existing comment instead of creating a duplicate

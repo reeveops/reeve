@@ -235,12 +235,14 @@ are left in place.
 reeve updates only marker comments written by its own login, so another account's comment is never overwritten.
 The login resolves in this order:
 
-1. `--comment-author` or `comments.author`.
-2. `github-actions[bot]` when the action runs with the default `github.token` (the action sets `REEVE_TOKEN_IS_DEFAULT=true`).
-3. The login returned by the GitHub `/user` API for the token.
+1. `--comment-author`. The workflow sets it, so reeve uses it as-is.
+2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. If reeve cannot list the PR's changed files, it also skips the value.
+3. `github-actions[bot]` when the action runs with the default `github.token` (the action sets `REEVE_TOKEN_IS_DEFAULT=true`).
+4. The login returned by the GitHub `/user` API for the token.
 
 If none resolves, reeve refuses to write comments with `comment write refused: the authenticated comment author could not be determined (set comments.author or --comment-author)`.
-Set `comments.author` when you use a custom token whose `/user` call fails, such as some GitHub App installation tokens; use the App's bot login, for example `my-app[bot]`.
+Set `comments.author` when you use a custom token whose `/user` call fails, such as some GitHub App installation tokens. Use the App's bot login, for example `my-app[bot]`.
+To keep the login fixed on PRs that change `.reeve` config, pass `--comment-author` from the workflow instead.
 
 ### `comments.overflow`
 

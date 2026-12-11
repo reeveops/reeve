@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -309,8 +308,7 @@ func TestUpsertCommentAuthorComparisonIsCaseInsensitive(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	t.Setenv("REEVE_COMMENT_AUTHOR", "reeve-bot[bot]")
-	c := newAuthorClient(t, srv)
+	c := newAuthorClient(t, srv, WithCommentAuthor("reeve-bot[bot]"))
 
 	if err := c.UpsertComment(context.Background(), 12, "<!-- marker:case --> updated", "<!-- marker:case -->"); err != nil {
 		t.Fatal(err)
@@ -435,14 +433,13 @@ func TestDeleteCommentsReusesAndUpdatesSnapshot(t *testing.T) {
 	}
 }
 
-// newAuthorClient builds a Client that mirrors New's operator-override
-// loading (comments.author / --comment-author folded to REEVE_COMMENT_AUTHOR)
-// against the test server's direct mux.
-func newAuthorClient(t *testing.T, srv *httptest.Server) *Client {
+// newAuthorClient builds a Client against the test server's direct mux and
+// applies the same construction options New does.
+func newAuthorClient(t *testing.T, srv *httptest.Server, opts ...Option) *Client {
 	t.Helper()
 	c := newFakeClient(t, srv)
-	if a := strings.TrimSpace(os.Getenv("REEVE_COMMENT_AUTHOR")); a != "" {
-		c.commentAuthorOverride.Store(&a)
+	for _, opt := range opts {
+		opt(c)
 	}
 	return c
 }
@@ -480,8 +477,7 @@ func TestUpsertCommentExplicitAuthorWinsOverDefaultToken(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("REEVE_TOKEN_IS_DEFAULT", "true")
-	t.Setenv("REEVE_COMMENT_AUTHOR", "reeve-bot")
-	c := newAuthorClient(t, srv)
+	c := newAuthorClient(t, srv, WithCommentAuthor("reeve-bot"))
 
 	if err := c.UpsertComment(context.Background(), 12, "<!-- marker:auth --> updated", "<!-- marker:auth -->"); err != nil {
 		t.Fatal(err)
@@ -516,8 +512,7 @@ func TestUpsertCommentExplicitAuthorWinsWithCustomToken(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("REEVE_TOKEN_IS_DEFAULT", "false")
-	t.Setenv("REEVE_COMMENT_AUTHOR", "reeve-bot")
-	c := newAuthorClient(t, srv)
+	c := newAuthorClient(t, srv, WithCommentAuthor("reeve-bot"))
 
 	if err := c.UpsertComment(context.Background(), 12, "<!-- marker:auth --> updated", "<!-- marker:auth -->"); err != nil {
 		t.Fatal(err)
@@ -558,8 +553,7 @@ func TestUpsertCommentDefaultTokenWritesWithoutConfig(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("REEVE_TOKEN_IS_DEFAULT", "true")
-	// No REEVE_COMMENT_AUTHOR: the default setup must work with no config.
-	_ = os.Unsetenv("REEVE_COMMENT_AUTHOR") // empty value = no override
+	// No author setting: the default setup must work with no config.
 	c := newAuthorClient(t, srv)
 
 	if err := c.UpsertComment(context.Background(), 12, "<!-- marker:auth --> updated", "<!-- marker:auth -->"); err != nil {
@@ -596,7 +590,6 @@ func TestUpsertCommentCustomTokenFailingUserRefused(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("REEVE_TOKEN_IS_DEFAULT", "false")
-	_ = os.Unsetenv("REEVE_COMMENT_AUTHOR") // empty value = no override
 	c := newAuthorClient(t, srv)
 
 	err := c.UpsertComment(context.Background(), 12, "<!-- marker:auth --> updated", "<!-- marker:auth -->")
@@ -609,5 +602,99 @@ func TestUpsertCommentCustomTokenFailingUserRefused(t *testing.T) {
 	}
 	if userCalls != 1 || writes != 0 {
 		t.Fatalf("/user must be consulted once and no comment written: userCalls=%d writes=%d", userCalls, writes)
+	}
+}
+
+// TestUpsertCommentConfigAuthorTrustedOnlyWithoutConfigEdits pins the
+// head-config rule: comments.author is used only when the PR changes no
+// .reeve config. Otherwise the PR could name another account and have reeve
+// edit that account's marker comment.
+func TestUpsertCommentConfigAuthorTrustedOnlyWithoutConfigEdits(t *testing.T) {
+	cases := []struct {
+		name       string
+		files      string // JSON body for the PR files listing; "" = 500
+		wantEdits  int
+		wantCreate int
+	}{
+		{name: "no config edits uses comments.author", files: `[{"filename":"stacks/app/main.tf"}]`, wantEdits: 1},
+		{name: "yaml config edit ignores comments.author", files: `[{"filename":".reeve/shared.yaml"}]`, wantCreate: 1},
+		{name: "yml config edit ignores comments.author", files: `[{"filename":".reeve/shared.yml"}]`, wantCreate: 1},
+		{name: "unlistable files ignore comments.author", files: "", wantCreate: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var edits, creates, fileCalls int
+			mux := http.NewServeMux()
+			mux.HandleFunc("/repos/o/r/pulls/12/files", func(w http.ResponseWriter, _ *http.Request) {
+				fileCalls++
+				if tc.files == "" {
+					w.WriteHeader(http.StatusInternalServerError)
+					fmt.Fprint(w, `{"message":"boom"}`)
+					return
+				}
+				fmt.Fprint(w, tc.files)
+			})
+			mux.HandleFunc("/repos/o/r/issues/12/comments", func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodGet:
+					// The marker comment belongs to "victim", which a PR
+					// could name in comments.author.
+					fmt.Fprint(w, `[{"id":1,"user":{"login":"victim"},"body":"<!-- marker:cfg -->"}]`)
+				case http.MethodPost:
+					creates++
+					fmt.Fprint(w, `{"id":2,"user":{"login":"github-actions[bot]"},"body":"created"}`)
+				}
+			})
+			mux.HandleFunc("/repos/o/r/issues/comments/1", func(w http.ResponseWriter, _ *http.Request) {
+				edits++
+				fmt.Fprint(w, `{"id":1,"user":{"login":"victim"},"body":"edited"}`)
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			t.Setenv("REEVE_TOKEN_IS_DEFAULT", "true")
+			c := newAuthorClient(t, srv, WithConfigCommentAuthor("victim"))
+			if err := c.UpsertComment(context.Background(), 12, "<!-- marker:cfg --> new", "<!-- marker:cfg -->"); err != nil {
+				t.Fatal(err)
+			}
+			if edits != tc.wantEdits || creates != tc.wantCreate {
+				t.Fatalf("edits=%d creates=%d, want %d and %d", edits, creates, tc.wantEdits, tc.wantCreate)
+			}
+			// The trust decision is made once per PR.
+			if err := c.UpsertComment(context.Background(), 12, "<!-- marker:cfg --> again", "<!-- marker:cfg -->"); err != nil {
+				t.Fatal(err)
+			}
+			if fileCalls < 1 || (tc.files != "" && fileCalls != 1) {
+				t.Fatalf("files listed %d times, want once per PR", fileCalls)
+			}
+		})
+	}
+}
+
+// TestUpsertCommentFlagAuthorSkipsConfigCheck: --comment-author comes from the
+// workflow, so it is used without listing the PR's files.
+func TestUpsertCommentFlagAuthorSkipsConfigCheck(t *testing.T) {
+	var fileCalls, edits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/o/r/pulls/12/files", func(w http.ResponseWriter, _ *http.Request) {
+		fileCalls++
+		fmt.Fprint(w, `[{"filename":".reeve/shared.yaml"}]`)
+	})
+	mux.HandleFunc("/repos/o/r/issues/12/comments", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `[{"id":1,"user":{"login":"reeve-bot"},"body":"<!-- marker:flag -->"}]`)
+	})
+	mux.HandleFunc("/repos/o/r/issues/comments/1", func(w http.ResponseWriter, _ *http.Request) {
+		edits++
+		fmt.Fprint(w, `{"id":1,"user":{"login":"reeve-bot"},"body":"edited"}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := newAuthorClient(t, srv, WithCommentAuthor("reeve-bot"), WithConfigCommentAuthor("victim"))
+	if err := c.UpsertComment(context.Background(), 12, "<!-- marker:flag --> new", "<!-- marker:flag -->"); err != nil {
+		t.Fatal(err)
+	}
+	if fileCalls != 0 || edits != 1 {
+		t.Fatalf("fileCalls=%d edits=%d, want 0 and 1", fileCalls, edits)
 	}
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -123,18 +122,13 @@ func applyCommentFlags(cmd *cobra.Command, shared *schemas.Shared) error {
 		c.Overflow.MaxParts = v
 	}
 	if f.Changed("comment-author") {
+		// Validated here and passed to the client by commentAuthorOptions.
+		// It is not merged into comments.author: the client trusts the two
+		// sources differently.
 		v, _ := f.GetString("comment-author")
 		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("--comment-author must not be empty when set")
 		}
-		c.Author = strings.TrimSpace(v)
-	}
-	if c.Author != "" {
-		// The github client resolves the comment author through
-		// REEVE_COMMENT_AUTHOR; this seam runs for every repo-context
-		// command before any client is constructed. os.Setenv inside the
-		// process is confined to this seam; the value is never logged.
-		_ = os.Setenv("REEVE_COMMENT_AUTHOR", c.Author)
 	}
 	return nil
 }

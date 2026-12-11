@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	gh "github.com/google/go-github/v66/github"
 	"golang.org/x/oauth2"
@@ -26,11 +25,16 @@ type Client struct {
 	gh    *gh.Client
 	owner string
 	repo  string
-	// commentAuthorOverride is the operator-declared login the token writes
-	// comments as (comments.author / --comment-author, folded to
-	// REEVE_COMMENT_AUTHOR). It outranks both the action-supplied default-
-	// token author and /user resolution.
-	commentAuthorOverride atomic.Pointer[string]
+	// commentAuthor is the login from --comment-author. The workflow sets it,
+	// so it is trusted as-is.
+	commentAuthor string
+	// configCommentAuthor is the login from comments.author. The PR head can
+	// edit that file, so it is used only for a PR that leaves .reeve config
+	// untouched. See authenticatedCommentAuthor.
+	configCommentAuthor string
+	// configAuthorTrusted caches, per PR number, whether configCommentAuthor
+	// may be used for that PR.
+	configAuthorTrusted sync.Map
 
 	commentMu    sync.Mutex
 	commentCache map[int][]*gh.IssueComment
@@ -47,7 +51,7 @@ const publicAPIURL = "https://api.github.com"
 // github.com and GitHub Enterprise Server), so GHES installs work without
 // extra config. All requests go through a rate-limit-aware transport - see
 // retryTransport.
-func New(ctx context.Context, token, owner, repo string) (*Client, error) {
+func New(ctx context.Context, token, owner, repo string, opts ...Option) (*Client, error) {
 	if owner == "" || repo == "" {
 		return nil, errors.New("github: owner and repo required")
 	}
@@ -71,14 +75,26 @@ func New(ctx context.Context, token, owner, repo string) (*Client, error) {
 		}
 	}
 	client := &Client{gh: ghc, owner: owner, repo: repo}
-	// The operator-declared comment author (comments.author /
-	// --comment-author, folded to REEVE_COMMENT_AUTHOR by the shared flag
-	// seam) short-circuits /user resolution. The action-supplied default-
-	// token author is resolved later, in authenticatedCommentAuthor.
-	if a := strings.TrimSpace(os.Getenv("REEVE_COMMENT_AUTHOR")); a != "" {
-		client.commentAuthorOverride.Store(&a)
+	for _, opt := range opts {
+		opt(client)
 	}
 	return client, nil
+}
+
+// Option configures a Client at construction.
+type Option func(*Client)
+
+// WithCommentAuthor declares the login the token writes comments as, from
+// --comment-author. It outranks every other source.
+func WithCommentAuthor(login string) Option {
+	return func(c *Client) { c.commentAuthor = strings.TrimSpace(login) }
+}
+
+// WithConfigCommentAuthor declares the login from comments.author. It is used
+// only for a PR that does not change .reeve config, because the PR head could
+// otherwise name another account and have reeve edit that account's comments.
+func WithConfigCommentAuthor(login string) Option {
+	return func(c *Client) { c.configCommentAuthor = strings.TrimSpace(login) }
 }
 
 // apiBaseURL returns the non-default API base URL from GITHUB_API_URL, or
@@ -191,7 +207,7 @@ func (c *Client) upsertCommentLocked(ctx context.Context, number int, body, mark
 	// unresolved author (e.g. /user unavailable under an App installation
 	// token) is logged loudly and the write is refused - a wrong guess
 	// posts a duplicate comment on every run.
-	author, aerr := c.authenticatedCommentAuthor(ctx)
+	author, aerr := c.authenticatedCommentAuthor(ctx, number)
 	if aerr != nil {
 		slog.Error("comment author could not be determined; refusing to write comments (set comments.author or --comment-author)", "err", aerr)
 		return aerr
@@ -269,7 +285,7 @@ func (c *Client) DeleteCommentsByMarkerPrefix(ctx context.Context, number int, p
 	if prefix == "" {
 		return 0, errors.New("marker prefix is required")
 	}
-	author, err := c.authenticatedCommentAuthor(ctx)
+	author, err := c.authenticatedCommentAuthor(ctx, number)
 	if err != nil {
 		slog.Error("comment author could not be determined; refusing to write comments", "err", err)
 		return 0, err
@@ -353,24 +369,26 @@ func cloneIssueComment(comment *gh.IssueComment) *gh.IssueComment {
 }
 
 // authenticatedCommentAuthor identifies the account whose token writes reeve
-// comments. Precedence, highest first:
-//  1. the operator override (comments.author / --comment-author, riding
-//     REEVE_COMMENT_AUTHOR),
-//  2. the action-supplied default-token knowledge: when the composite action
-//     sees that github-token IS the runner's default github.token, it sets
-//     REEVE_TOKEN_IS_DEFAULT=true and the author is github-actions[bot] -
-//     known from the token kind, not guessed, so /user is not consulted at
-//     all (the default token cannot be relied on to resolve an identity
-//     through it),
-//  3. /user: user tokens return the user, App installation tokens return the
+// comments on PR number. Precedence, highest first:
+//  1. --comment-author (WithCommentAuthor).
+//  2. comments.author (WithConfigCommentAuthor), only when the PR changes no
+//     .reeve/*.yaml or .reeve/*.yml file. A PR that edits its own config
+//     could otherwise name another account. If the changed files cannot be
+//     listed, the value is not used.
+//  3. The default Actions token: the action sets REEVE_TOKEN_IS_DEFAULT=true
+//     when github-token is the runner's github.token, which always writes as
+//     github-actions[bot]. /user is not called.
+//  4. /user: user tokens return the user, App installation tokens return the
 //     app's bot user (`<slug>[bot]`).
 //
-// When none of these resolve, the identity is NOT guessed - a wrong author
-// makes every upsert post a duplicate comment forever. The caller refuses
-// the write with the typed error naming the explicit setting.
-func (c *Client) authenticatedCommentAuthor(ctx context.Context) (string, error) {
-	if o := c.commentAuthorOverride.Load(); o != nil && *o != "" {
-		return *o, nil
+// When none resolve, the caller refuses the write with CommentAuthorError. A
+// guessed author would post a duplicate comment on every run.
+func (c *Client) authenticatedCommentAuthor(ctx context.Context, number int) (string, error) {
+	if c.commentAuthor != "" {
+		return c.commentAuthor, nil
+	}
+	if c.configCommentAuthor != "" && c.configAuthorUsable(ctx, number) {
+		return c.configCommentAuthor, nil
 	}
 	// The default GITHUB_TOKEN always writes as github-actions[bot]: this is
 	// a property of the token kind the action detected, not a guess to fall
@@ -387,6 +405,39 @@ func (c *Client) authenticatedCommentAuthor(ctx context.Context) (string, error)
 	}
 	// Typed refusal: callers can errors.As it; the text names the fix.
 	return "", &CommentAuthorError{cause: err}
+}
+
+// configAuthorUsable reports whether comments.author may be used on PR
+// number: true only when the PR changes no .reeve config file. A failed file
+// listing returns false, so the value is never used unchecked.
+func (c *Client) configAuthorUsable(ctx context.Context, number int) bool {
+	if v, ok := c.configAuthorTrusted.Load(number); ok {
+		return v.(bool)
+	}
+	changed, err := c.ListChangedFiles(ctx, number)
+	usable := err == nil && len(reeveConfigPaths(changed)) == 0
+	switch {
+	case err != nil:
+		slog.Warn("comments.author not used: the PR's changed files could not be listed, so the value cannot be trusted; set --comment-author in the workflow to pin it",
+			"pr", number, "err", err)
+	case !usable:
+		slog.Warn("comments.author not used: this PR changes .reeve config, so the PR could name another account; set --comment-author in the workflow to pin it",
+			"pr", number, "paths", reeveConfigPaths(changed))
+	}
+	c.configAuthorTrusted.Store(number, usable)
+	return usable
+}
+
+// reeveConfigPaths returns the .reeve/*.yaml and .reeve/*.yml paths in files.
+func reeveConfigPaths(files []string) []string {
+	var out []string
+	for _, f := range files {
+		f = strings.TrimPrefix(f, "/")
+		if strings.HasPrefix(f, ".reeve/") && (strings.HasSuffix(f, ".yaml") || strings.HasSuffix(f, ".yml")) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // CommentAuthorError is the typed refusal when the comment author cannot be

@@ -1349,3 +1349,32 @@ func TestClassifierRefusesExplainExtraSelector(t *testing.T) {
 		t.Fatalf("the extra selector must be refused with the accepted form:\nwant: %s\ngot:  %s", want, out)
 	}
 }
+
+// TestActionDeclaresDefaultTokenAuthor pins the default-token check. The
+// expression runs in GitHub's evaluator, so the test pins its exact text and
+// where it sits: the Run reeve step is the only one that sets
+// REEVE_TOKEN_IS_DEFAULT, and it compares github-token with github.token.
+func TestActionDeclaresDefaultTokenAuthor(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "actions", "reeve", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	const want = "REEVE_TOKEN_IS_DEFAULT: ${{ inputs.github-token == format('{0}', github.token) && 'true' || 'false' }}"
+	if strings.Count(text, "REEVE_TOKEN_IS_DEFAULT:") != 1 {
+		t.Fatalf("REEVE_TOKEN_IS_DEFAULT must be set exactly once in the action")
+	}
+	if !strings.Contains(text, want) {
+		t.Fatalf("the default-token check changed; want:\n%s", want)
+	}
+	step := text[strings.Index(text, "- name: Run reeve"):]
+	if next := strings.Index(step[1:], "\n    - name:"); next >= 0 {
+		step = step[:next+1]
+	}
+	if !strings.Contains(step, want) {
+		t.Fatal("REEVE_TOKEN_IS_DEFAULT must be set on the Run reeve step, where the client reads it")
+	}
+	if !strings.Contains(text, "default: ${{ github.token }}") {
+		t.Fatal("github-token must default to github.token, or the equality no longer identifies the default token")
+	}
+}
