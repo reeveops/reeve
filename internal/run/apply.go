@@ -512,34 +512,24 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply")
 			return nil, fmt.Errorf("break-glass intent audit write failed; refusing to apply: %w", err)
 		}
-	}
 
-	// Notify approved + applying before the loop (creates the message on
-	// the apply trigger path). A break-glass run emits break_glass instead
-	// of approved - approvals were bypassed, not granted.
-	if in.PRNumber > 0 && in.Notifications != nil {
-		channels := BuildNotifyChannels(ctx, in.Notifications, in.Blob, in.VCS)
-		preSummaries := make([]summary.StackSummary, 0, len(target))
-		for _, s := range target {
-			preSummaries = append(preSummaries, summary.StackSummary{
-				Project: s.Project, Stack: s.Name, Env: s.Env,
-			})
-		}
-		preInput := PRNotifyInput{
-			PR: in.PRNumber, CommitSHA: in.CommitSHA, RunURL: in.CIRunURL,
-			PRTitle: pr.Title, PRAuthor: pr.Author, Stacks: preSummaries,
-		}
-		if bgDecision != nil {
-			if err := NotifyPREvent(ctx, channels, notify.EventBreakGlass, preInput); err != nil {
+		// The break-glass notification fires once the override is authorized
+		// AND its intent audit entry is written, whatever the gates then decide. It announces an
+		// emergency override in flight; the blocked stacks' gate comment is
+		// the record of what did not run.
+		if in.PRNumber > 0 && in.Notifications != nil {
+			channels := BuildNotifyChannels(ctx, in.Notifications, in.Blob, in.VCS)
+			bgSummaries := make([]summary.StackSummary, 0, len(target))
+			for _, s := range target {
+				bgSummaries = append(bgSummaries, summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env})
+			}
+			bgInput := PRNotifyInput{
+				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunURL: in.CIRunURL,
+				PRTitle: pr.Title, PRAuthor: pr.Author, Stacks: bgSummaries,
+			}
+			if err := NotifyPREvent(ctx, channels, notify.EventBreakGlass, bgInput); err != nil {
 				slog.Warn("notify break_glass failed", "err", err, "pr", in.PRNumber)
 			}
-		} else {
-			if err := NotifyPREvent(ctx, channels, notify.EventApproved, preInput); err != nil {
-				slog.Warn("notify approved failed", "err", err, "pr", in.PRNumber)
-			}
-		}
-		if err := NotifyPREvent(ctx, channels, notify.EventApplying, preInput); err != nil {
-			slog.Warn("notify applying failed", "err", err, "pr", in.PRNumber)
 		}
 	}
 
@@ -575,13 +565,26 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			"state is reconciled with live infrastructure before this apply; the applied change set is computed after the refresh, so it is not the plan the PR previewed")
 	}
 
-	// 3. Per-stack: acquire lock → eval gates → apply or block.
+	// 3. Per-stack, two phases: gates first for EVERY target stack, then
+	// the approved/applying announcement lists exactly the stacks that
+	// passed, and only those go into the engine phase. A run whose gates
+	// deny never announces "approved" or "applying" - the gate comment
+	// already names the gate.
 	summaries := make([]summary.StackSummary, 0, len(target))
 	anyBlocked := false
 	overriddenSeen := map[preconditions.GateID]bool{}
 	var overriddenGates []string
-	pulumiLoginDone := false
-	stateAuthAcquired := false
+	type applyPlan struct {
+		s             discovery.Stack
+		ss            summary.StackSummary
+		prev          PreviewStatus
+		stopHeartbeat func()
+		// lockCtx is cancelled when the gate-phase heartbeat reports the
+		// lock lost; lostReason holds what was observed.
+		lockCtx    context.Context
+		lostReason *atomic.Pointer[string]
+	}
+	var approved []applyPlan
 	for _, s := range target {
 		ss := summary.StackSummary{
 			Project: s.Project, Stack: s.Name, Env: s.Env,
@@ -637,6 +640,28 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			ss.Error = redactor.Redact(fmt.Sprintf("lock acquire: %v", err))
 			summaries = append(summaries, ss)
 			continue
+		}
+		// Protect the lock for the entire gate-to-apply lifetime. Starting the
+		// heartbeat only at this stack's engine call would let an earlier long
+		// apply expire a later stack's lease and allow another PR to take it.
+		// The heartbeat is refresh-only: a lost lock is reported once,
+		// cancels lockCtx, and is never retaken.
+		stopHeartbeat := func() {}
+		lockCtx, cancelLock := context.WithCancel(ctx)
+		lostReason := &atomic.Pointer[string]{}
+		if acquired {
+			stopRefresh := in.Locks.StartHeartbeat(ctx, s.Project, s.Name, corelocks.Holder{
+				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor,
+			}, ttl, func(reason string) {
+				lostReason.Store(&reason)
+				cancelLock()
+			})
+			stopHeartbeat = func() {
+				stopRefresh()
+				cancelLock()
+			}
+		} else {
+			cancelLock()
 		}
 		lockBlockedBy := 0
 		lockReason := ""
@@ -751,6 +776,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			}
 			anyBlocked = true
 			if acquired {
+				stopHeartbeat()
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "gates blocked")
 			} else if otherGateFailed(ss.Gates) && in.Locks != nil {
 				// A run blocked by a non-lock gate loses its queue place, so its
@@ -761,11 +787,64 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			continue
 		}
 
+		// Gates passed for this stack: it joins the apply phase with the
+		// heartbeat acquired above still running.
+		approved = append(approved, applyPlan{s: s, ss: ss, prev: prev, stopHeartbeat: stopHeartbeat, lockCtx: lockCtx, lostReason: lostReason})
+	}
+
+	// The gates have now been evaluated for every target stack. Announce
+	// approved + applying listing ONLY the stacks whose gates passed - a
+	// blocked stack never appears in the announcement. A break-glass run
+	// already announced its override at authorization time; approvals were
+	// bypassed, not granted, so no approved event is sent.
+	if len(approved) > 0 && in.PRNumber > 0 && in.Notifications != nil {
+		channels := BuildNotifyChannels(ctx, in.Notifications, in.Blob, in.VCS)
+		passingSummaries := make([]summary.StackSummary, 0, len(approved))
+		for _, ap := range approved {
+			passingSummaries = append(passingSummaries, ap.ss)
+		}
+		preInput := PRNotifyInput{
+			PR: in.PRNumber, CommitSHA: in.CommitSHA, RunURL: in.CIRunURL,
+			PRTitle: pr.Title, PRAuthor: pr.Author, Stacks: passingSummaries,
+		}
+		if bgDecision == nil {
+			if err := NotifyPREvent(ctx, channels, notify.EventApproved, preInput); err != nil {
+				slog.Warn("notify approved failed", "err", err, "pr", in.PRNumber)
+			}
+		}
+		if err := NotifyPREvent(ctx, channels, notify.EventApplying, preInput); err != nil {
+			slog.Warn("notify applying failed", "err", err, "pr", in.PRNumber)
+		}
+	}
+
+	// 3b. Apply phase: only the stacks whose gates passed.
+	pulumiLoginDone := false
+	stateAuthAcquired := false
+	for _, ap := range approved {
+		s := ap.s
+		ss := ap.ss
+		prev := ap.prev
+		stopHeartbeat := ap.stopHeartbeat
+		lostReason := ap.lostReason
+
+		// Cancelled during the earlier stacks' applies: this stack never
+		// starts. The lock it holds from the gate phase is released; the
+		// record says why.
+		if ctx.Err() != nil {
+			ss.Status = summary.StatusError
+			ss.Error = "run cancelled before this stack was applied: " + ctx.Err().Error()
+			stopHeartbeat()
+			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "run cancelled before apply")
+			summaries = append(summaries, ss)
+			continue
+		}
+
 		if !stateAuthAcquired {
 			resolvedStateEnv, resolvedStateSecrets, stateCleanup, stateErr := resolveStateAuthEnv(ctx, in.Config, credentialSource)
 			if stateErr != nil {
 				ss.Status = summary.StatusError
 				ss.Error = redactor.Redact(stateErr.Error())
+				stopHeartbeat()
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "state auth failed")
 				summaries = append(summaries, ss)
 				continue
@@ -779,6 +858,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			if loginErr := PulumiLogin(ctx, in.Config, stateEnv, stateSecrets); loginErr != nil {
 				ss.Status = summary.StatusError
 				ss.Error = redactor.Redact(loginErr.Error())
+				stopHeartbeat()
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "state login failed")
 				summaries = append(summaries, ss)
 				continue
@@ -792,6 +872,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		if aerr != nil {
 			ss.Status = summary.StatusError
 			ss.Error = redactor.Redact(aerr.Error())
+			stopHeartbeat()
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "auth resolve failed")
 			summaries = append(summaries, ss)
 			continue
@@ -840,6 +921,21 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 
 		stackCtx, endStack := in.OTEL.StartStackSpan(ctx, s.Project, s.Name, s.Env, "apply")
 		stackStart := time.Now()
+		// The gate-phase heartbeat lost the lock while earlier stacks
+		// applied: this stack never starts, and the lock is not retaken.
+		if p := lostReason.Load(); p != nil {
+			ss.Status = summary.StatusError
+			ss.Error = redactor.Redact(fmt.Sprintf(
+				"apply refused for %s: the lock was lost before its apply started (%s). Nothing was applied - no engine call ran. Run `/reeve preview` and re-run `/reeve apply`.",
+				s.Ref(), *p))
+			endStack("lock-lost", time.Since(stackStart).Seconds())
+			stopHeartbeat()
+			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "lock lost before apply")
+			summaries = append(summaries, ss)
+			PostAnnotation(ctx, in.Annotations, annotations.EventApplyFailed,
+				s.Project, s.Name, s.Env, "refused", ss.Error, in.PRNumber, in.CommitSHA)
+			continue
+		}
 		// The hold becomes persistent here: once the apply has started, the
 		// lock never lapses on its own - expiry and heartbeat failure free
 		// nothing - and it is released only by this run's successful
@@ -860,28 +956,24 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			endStack("hold-not-secured", time.Since(stackStart).Seconds())
 			timeline.add(ctx, "🔒", "apply refused: lock hold not secured", fmt.Sprintf(
 				"%s: the lock would have kept expiring-lease semantics (%v); the engine was not started and the lock was released.", s.Ref(), herr))
+			stopHeartbeat()
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "hold not secured; nothing was applied")
 			summaries = append(summaries, ss)
 			PostAnnotation(ctx, in.Annotations, annotations.EventApplyFailed,
 				s.Project, s.Name, s.Env, "refused", ss.Error, in.PRNumber, in.CommitSHA)
 			continue
 		}
-		// Lease heartbeat: an apply longer than locking.ttl must not have
-		// its LIVE holder reaped mid-flight (two applies would then run
-		// concurrently). Refreshes every ttl/3 until the engine returns.
-		// The refresh is refresh-only, so a heartbeat can never re-acquire.
-		// When the lease is lost mid-apply (force-unlock, reaper, release)
-		// the engine context is cancelled - the existing SIGINT + 30 s
-		// grace path - and the stack fails with the reason; the lock is
+		// The gate-phase heartbeat keeps refreshing the lease through the
+		// engine call. When it reports the lock lost (force-unlock, reaper,
+		// release) the engine context is cancelled - the existing SIGINT +
+		// 30 s grace path - and the stack fails with the reason; the lock is
 		// never retaken.
 		engineCtx, cancelEngine := context.WithCancel(stackCtx)
 		defer cancelEngine()
-		var lostReason atomic.Pointer[string]
-		stopHeartbeat := in.Locks.StartHeartbeat(stackCtx, s.Project, s.Name, corelocks.Holder{
-			PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor,
-		}, ttl, func(reason string) {
-			lostReason.Store(&reason)
-			cancelEngine()
+		stopLossWatch := context.AfterFunc(ap.lockCtx, func() {
+			if lostReason.Load() != nil {
+				cancelEngine()
+			}
 		})
 		res, aerr := in.Engine.Apply(engineCtx, s, iac.ApplyOpts{
 			Cwd:        absJoin(in.RepoRoot, s.Path),
@@ -890,6 +982,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			PlanPath:   lockedPlan,
 			Refresh:    in.Refresh,
 		})
+		stopLossWatch()
 		cancelEngine()
 		stopHeartbeat()
 		lockLost := ""
