@@ -197,10 +197,11 @@ func cloneCredential(credential *Credential) *Credential {
 		env[key] = value
 	}
 	return &Credential{
-		Env:       env,
-		Kind:      credential.Kind,
-		Source:    credential.Source,
-		ExpiresAt: credential.ExpiresAt,
+		Env:           env,
+		PublicEnvKeys: append([]string(nil), credential.PublicEnvKeys...),
+		Kind:          credential.Kind,
+		Source:        credential.Source,
+		ExpiresAt:     credential.ExpiresAt,
 	}
 }
 

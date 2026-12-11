@@ -75,11 +75,11 @@ retention:
   max_age: 720h                    # default 720h (1 month); 0 disables pruning
 
 locking:
-  ttl: 4h                          # default 4h; also bounds the lease of holders promoted from the queue
+  ttl: 4h                          # default 4h; lease for queued/promoted holds. A started apply's hold never expires.
   queue: fifo                      # v1: fifo (only option)
   admin_override:                  # gates force-unlock (locks unlock without --pr);
-    allowed: ["@org/sre-leads"]    # PR-scoped removal (--pr / "/reeve unlock") is
-    requires_reason: true          # self-service and not gated here
+    allowed: ["@alice", "@bob"]    # GitHub logins. Empty or unset denies everyone.
+    requires_reason: true          # PR-scoped removal (--pr / "/reeve unlock") is not gated here
 
 # Locks require a bucket that ENFORCES conditional writes (If-Match /
 # If-None-Match). Real S3, GCS, Azure Blob, current MinIO/R2, and the
@@ -147,12 +147,23 @@ apply:
 | Field | When omitted | Meaning |
 | --- | --- | --- |
 | `require_up_to_date` | `false` | Block an apply whose PR head is behind its base; leave off for merge-triggered apply. |
-| `require_checks_passing` | `false` | Require the relevant GitHub checks to pass. |
+| `require_checks_passing` | `false` | Require the relevant GitHub checks to pass. A commit with zero check runs and zero statuses fails. |
+| `allow_zero_checks` | `false` | Treat zero check runs and zero statuses as passing. `--allow-zero-checks` on `reeve apply` and `reeve explain` sets it for one run. |
 | `preview_freshness` | `4h` | Maximum preview age; the literal `"0"` disables the age limit. |
 | `preview_max_commits_behind` | `0` | When positive, permit this many commits behind as a warning in the up-to-date gate. |
 
 `reeve init` writes stricter explicit values than the omitted-field defaults: both boolean checks on and a `2h` freshness window.
 `reeve lint` warns about omitted boolean gates; see [PR workflow](pull-requests.md) for how gates interact.
+
+With `require_checks_passing: true`, a commit with no checks is refused:
+
+```text
+Required checks: no qualifying check runs found on <sha>. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks in shared.yaml if this repo has no other checks.
+```
+
+Upgrading: earlier releases counted zero checks as green.
+A repository where reeve is the only check now needs `allow_zero_checks: true` in `shared.yaml`.
+Like every `.reeve` setting today, this key is read from the PR head, so a PR can change it; review `.reeve/` changes with CODEOWNERS.
 
 ### `apply.trigger`
 
