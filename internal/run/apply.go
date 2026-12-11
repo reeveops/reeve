@@ -792,7 +792,6 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		ss := ap.ss
 		prev := ap.prev
 		stopHeartbeat := ap.stopHeartbeat
-		redactor := BuildRedactor(in.Shared)
 
 		// Cancelled during the earlier stacks' applies: this stack never
 		// starts. The lock it holds from the gate phase is released; the
