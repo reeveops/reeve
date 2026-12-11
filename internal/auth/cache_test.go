@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"reflect"
 	"runtime"
 	"strconv"
 	"sync"
@@ -12,13 +13,14 @@ import (
 )
 
 type cacheProvider struct {
-	name      string
-	acquires  atomic.Int32
-	cleanups  atomic.Int32
-	expiresAt time.Time
-	started   chan struct{}
-	release   chan struct{}
-	err       error
+	name          string
+	acquires      atomic.Int32
+	cleanups      atomic.Int32
+	expiresAt     time.Time
+	publicEnvKeys []string
+	started       chan struct{}
+	release       chan struct{}
+	err           error
 }
 
 func (p *cacheProvider) Name() string { return p.name }
@@ -42,10 +44,11 @@ func (p *cacheProvider) Acquire(ctx context.Context) (*Credential, error) {
 		return nil, p.err
 	}
 	return &Credential{
-		Env:       map[string]string{"TOKEN": p.name, "GENERATION": strconv.Itoa(int(acquisition))},
-		Kind:      "test",
-		Source:    p.name,
-		ExpiresAt: p.expiresAt,
+		Env:           map[string]string{"TOKEN": p.name, "GENERATION": strconv.Itoa(int(acquisition))},
+		PublicEnvKeys: p.publicEnvKeys,
+		Kind:          "test",
+		Source:        p.name,
+		ExpiresAt:     p.expiresAt,
 		Cleanup: func() error {
 			p.cleanups.Add(1)
 			return nil
@@ -91,6 +94,28 @@ func TestCredentialCacheReusesAndClones(t *testing.T) {
 	}
 	if provider.cleanups.Load() != 1 {
 		t.Fatalf("provider cleanups = %d, want 1", provider.cleanups.Load())
+	}
+}
+
+func TestCredentialCacheClonesPublicEnvKeys(t *testing.T) {
+	keys := []string{"AWS_REGION"}
+	provider := &cacheProvider{name: "shared", publicEnvKeys: keys}
+	cache := cacheWithProvider(t, provider)
+	t.Cleanup(func() { _ = cache.Close() })
+	_, creds, err := cache.AcquireAll(t.Context(), []string{"shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(creds[0].PublicEnvKeys, keys) {
+		t.Fatalf("PublicEnvKeys = %#v, want %#v", creds[0].PublicEnvKeys, keys)
+	}
+	creds[0].PublicEnvKeys[0] = "MUTATED"
+	_, second, err := cache.AcquireAll(t.Context(), []string{"shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(second[0].PublicEnvKeys, keys) {
+		t.Fatalf("cached classification was mutated through a clone: %#v", second[0].PublicEnvKeys)
 	}
 }
 
