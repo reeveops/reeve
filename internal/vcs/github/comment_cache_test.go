@@ -620,6 +620,8 @@ func TestUpsertCommentConfigAuthorTrustedOnlyWithoutConfigEdits(t *testing.T) {
 		{name: "yaml config edit ignores comments.author", files: `[{"filename":".reeve/shared.yaml"}]`, wantCreate: 1},
 		{name: "yml config edit ignores comments.author", files: `[{"filename":".reeve/shared.yml"}]`, wantCreate: 1},
 		{name: "unlistable files ignore comments.author", files: "", wantCreate: 1},
+		{name: "file list at the GitHub limit ignores comments.author", files: manyFilesJSON(maxListedPRFiles), wantCreate: 1},
+		{name: "file list one under the limit uses comments.author", files: manyFilesJSON(maxListedPRFiles - 1), wantEdits: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -669,6 +671,20 @@ func TestUpsertCommentConfigAuthorTrustedOnlyWithoutConfigEdits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// manyFilesJSON returns a PR files listing of n non-config files.
+func manyFilesJSON(n int) string {
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"filename":"stacks/app/f%d.tf"}`, i)
+	}
+	b.WriteString("]")
+	return b.String()
 }
 
 // TestUpsertCommentFlagAuthorSkipsConfigCheck: --comment-author comes from the

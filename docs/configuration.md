@@ -245,7 +245,7 @@ reeve updates only marker comments written by its own login, so another account'
 The login resolves in this order:
 
 1. `--comment-author`. The workflow sets it, so reeve uses it as-is.
-2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. If reeve cannot list the PR's changed files, it also skips the value.
+2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. Reeve also skips it when the file list fails or reaches GitHub's 3000-file limit.
 3. `github-actions[bot]` when the action runs with the default `github.token` (the action sets `REEVE_TOKEN_IS_DEFAULT=true`).
 4. The login returned by the GitHub `/user` API for the token.
 

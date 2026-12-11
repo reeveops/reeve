@@ -415,11 +415,15 @@ func (c *Client) configAuthorUsable(ctx context.Context, number int) bool {
 		return v.(bool)
 	}
 	changed, err := c.ListChangedFiles(ctx, number)
-	usable := err == nil && len(reeveConfigPaths(changed)) == 0
+	atLimit := len(changed) >= maxListedPRFiles
+	usable := err == nil && !atLimit && len(reeveConfigPaths(changed)) == 0
 	switch {
 	case err != nil:
 		slog.Warn("comments.author not used: the PR's changed files could not be listed, so the value cannot be trusted; set --comment-author in the workflow to pin it",
 			"pr", number, "err", err)
+	case atLimit:
+		slog.Warn("comments.author not used: the PR lists 3000 or more files, the most GitHub returns, so a .reeve config change can be past the limit; set --comment-author in the workflow to pin it",
+			"pr", number, "files", len(changed))
 	case !usable:
 		slog.Warn("comments.author not used: this PR changes .reeve config, so the PR could name another account; set --comment-author in the workflow to pin it",
 			"pr", number, "paths", reeveConfigPaths(changed))
@@ -427,6 +431,10 @@ func (c *Client) configAuthorUsable(ctx context.Context, number int) bool {
 	c.configAuthorTrusted.Store(number, usable)
 	return usable
 }
+
+// maxListedPRFiles is the most files GitHub's PR files API returns. A list
+// of this length can be cut short, so it cannot show that config is unchanged.
+const maxListedPRFiles = 3000
 
 // reeveConfigPaths returns the .reeve/*.yaml and .reeve/*.yml paths in files.
 func reeveConfigPaths(files []string) []string {

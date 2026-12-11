@@ -21,7 +21,7 @@ The adapter resolves its login in this order:
 
 The PR head can edit `comments.author`. Without a check, a PR that names another account there makes reeve edit that account's comments.
 The adapter lists the PR's changed files before it uses the value.
-It skips the value when any `.reeve` config file changed or the listing fails.
+It skips the value when any `.reeve` config file changed, the listing fails, or the list reaches GitHub's 3000-file limit.
 
 When no source resolves, the write is refused with a typed error that names `comments.author` and `--comment-author`.
 The adapter never guesses a login, because a wrong login posts a duplicate comment on every run.

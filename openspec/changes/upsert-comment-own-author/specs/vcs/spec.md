@@ -17,6 +17,7 @@ The adapter MUST resolve its login in this order, highest first:
 4. The login that `/user` returns for the token.
 
 The adapter MUST skip `comments.author` when the PR's changed files cannot be listed.
+GitHub lists at most 3000 PR files. The adapter MUST also skip the value when the list reaches that limit, because a config change can be past it.
 It MUST log the reason when it skips the value.
 
 The adapter MUST NOT guess a login.
@@ -49,6 +50,12 @@ Every command that builds a GitHub client MUST pass both settings to the client 
 #### Scenario: The changed files cannot be listed
 
 - **GIVEN** `comments.author` is set and the PR file listing fails
+- **WHEN** the adapter upserts a marker comment
+- **THEN** the adapter skips `comments.author` and continues with the next source
+
+#### Scenario: The file list reaches the GitHub limit
+
+- **GIVEN** `comments.author` is set and the PR file listing returns 3000 files
 - **WHEN** the adapter upserts a marker comment
 - **THEN** the adapter skips `comments.author` and continues with the next source
 
