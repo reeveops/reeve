@@ -234,6 +234,20 @@ Every run fetches the release's signed checksums and verifies them before using 
 
 A source build is never cached, so the next run pays the toolchain cost again. Source builds still require a functioning toolchain and dependency access.
 
+The cosign signature of the `checksums.txt` must come from the workflow that produced the artifact:
+
+| Ref | Required signing identity |
+| --- | --- |
+| `vX.Y.Z` or a semantic prerelease tag | `release.yml@refs/tags/<the requested version>` |
+| `master`, or a full commit SHA resolving to `master-*` | `edge-build.yml@refs/heads/master` |
+| `next`, or a full commit SHA resolving to `next-*` | `edge-build.yml@refs/heads/next` |
+
+For per-commit artifacts, the resolved release tag determines the branch. A full commit SHA can therefore select either branch; the verifier never assumes master.
+
+A signature from a workflow or ref that is not the artifact kind's required identity is not accepted: the prebuilt binary is never used, and the run falls back to a source build with the reason in the job log - the requested or resolved version, the identity required (`release.yml@refs/tags/<version>` for a version tag, or `edge-build.yml@refs/heads/<master-or-next>` for a per-commit build), the identity the signature actually carries, and the next step. This is the same verification policy the binary fetch applies everywhere else: only a digest mismatch against the verified signed checksums fails the run; a wrong signing identity means a source build for that run.
+
+Releases up to v0.9.0 were signed from `refs/heads/master`. Their own action code uses the older check, so `reeveops/reeve@v0.9.0` and earlier still use the prebuilt binary. The exact-identity check applies from v0.10.0.
+
 The shared workflow uses the composite action from its own exact commit.
 Its self-reference syntax requires GitHub.com and runner 2.336.0 or newer; use the composite action on GHES until that platform supports self references.
 

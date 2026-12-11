@@ -108,38 +108,87 @@ verify_sha256() {
   fi
 }
 
-# verify_signature <checksums-file> <bundle-file>
+# verify_signature <checksums-file> <bundle-file> <id-re> <required-id> <what>
 # Verifies the cosign keyless bundle over the checksums file. The checksum
 # already chains every artifact to this file, so signing it signs the set.
 # A valid bundle and cosign are mandatory. Any failure falls back to a source
 # build, so an unverified binary never reaches the action cache.
+#
+# The identity is scoped per artifact kind - the signing run must be the one
+# that actually produced the artifact:
+#   version tag (stable/rc): release.yml@refs/tags/<requested version>
+#   per-commit edge build:   edge-build.yml@refs/heads/<resolved tag's branch>
+# A signature from any other workflow or ref is refused and names what was
+# required and found. Releases up to v0.9.0 were signed from master; their own
+# action code carries the older check, so pinning them keeps working.
 verify_signature() {
-  local sums="$1" bundle="$2"
+  local sums="$1" bundle="$2" id_re="$3" required_id="$4" what="$5"
   if ! command -v cosign > /dev/null 2>&1; then
-    echo "cosign is not installed; cannot verify release signature" >&2
+    echo "signature verification FAILED for ${what}: no verifier available" >&2
+    echo "  rule: the signing certificate must identify ${required_id}" >&2
+    echo "  found: nothing - cosign is not installed" >&2
+    echo "  next step: the prebuilt binary is NOT used; this run builds reeve from source" >&2
     return 1
   fi
   if [[ ! -f "$bundle" ]]; then
-    echo "release published no signature bundle" >&2
+    echo "signature verification FAILED for ${what}: the release published no signature bundle" >&2
+    echo "  rule: the signing certificate must identify ${required_id}" >&2
+    echo "  found: nothing - no bundle to check" >&2
+    echo "  next step: the prebuilt binary is NOT used; this run builds reeve from source" >&2
     return 1
   fi
-  # Keyless identity: any workflow in the source repo, GitHub's OIDC issuer.
-  local repo="${REEVE_REPO:-}" id_re
-  if [[ -n "$repo" ]]; then
-    id_re="^https://github.com/${repo}/\.github/workflows/.+@refs/(heads|tags)/.+$"
-  else
-    id_re="^https://github.com/.+/\.github/workflows/.+@refs/(heads|tags)/.+$"
-  fi
-  if cosign verify-blob \
+  # GitHub's OIDC issuer everywhere, including GHES installs of reeve-proper;
+  # the repo part is derived from the source repository.
+  if ! cosign_out=$(cosign verify-blob \
     --bundle "$bundle" \
     --certificate-identity-regexp "$id_re" \
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-    "$sums" > /dev/null 2>&1; then
-    echo "signature verified (cosign keyless)"
-    return 0
+    "$sums" 2>&1); then
+    echo "signature verification FAILED for ${what} ($sums)" >&2
+    echo "  rule: the signing certificate must identify ${required_id}" >&2
+    echo "  found (cosign):" >&2
+    printf '  %s\n' "$cosign_out" >&2
+    echo "  next step: the prebuilt binary is NOT used; this run builds reeve from source." >&2
+    return 1
   fi
-  echo "signature verification FAILED for $(basename "$sums")" >&2
-  return 1
+  echo "signature verified (cosign keyless)"
+  return 0
+}
+
+# re_quote escapes regular-expression metacharacters so a literal repo, tag
+# or version can anchor an identity regexp.
+re_quote() {
+  printf '%s' "$1" | sed 's/[][\.*^$()+?{|}]/\\&/g'
+}
+
+# required_identity <kind> <version-or-resolved-tag> <repo> <id-re-var> <id-desc-var> <what-var>
+# Sets the per-kind signing identity: regexp, human description, and the
+# artifact label the refusal renders. Edge and commit artifacts use the branch
+# prefix on their RESOLVED release tag: master-* signs on master and next-* on
+# next. In particular, a full commit SHA can select either branch.
+required_identity() {
+  local kind="$1" ref="$2" repo="$3" repo_re branch
+  repo_re=$(re_quote "${repo:-.+}")
+  case "$kind" in
+    version)
+      printf -v "$4" '%s' "^https://github\.com/${repo_re}/\.github/workflows/release\.yml@refs/tags/$(re_quote "$ref")$"
+      printf -v "$5" '%s' "release.yml@refs/tags/${ref}"
+      printf -v "$6" '%s' "version ${ref}"
+      ;;
+    edge | commit)
+      case "$ref" in
+        master-*) branch=master ;;
+        next-*) branch=next ;;
+        *) return 1 ;;
+      esac
+      printf -v "$4" '%s' "^https://github\.com/${repo_re}/\.github/workflows/edge-build\.yml@refs/heads/${branch}$"
+      printf -v "$5" '%s' "edge-build.yml@refs/heads/${branch}"
+      printf -v "$6" '%s' "per-commit ${branch} build ${ref}"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
 }
 
 # fetch_main resolves and verifies the prebuilt binary.
@@ -164,7 +213,8 @@ fetch_main() {
   local dest="${REEVE_DEST:?REEVE_DEST is required}"
   local archive_dir="${REEVE_ARCHIVE_DIR:-}"
   local cache_key="${REEVE_CACHE_KEY:-}"
-  local arch kind workdir asset sums sums_dir source_hash_file tag expected actual
+  local arch kind workdir asset sums sums_dir tag expected actual
+  local source_hash_file=""
 
   fallback() {
     echo "$1 - falling back to source build"
@@ -296,11 +346,21 @@ fetch_main() {
     return 0
   fi
 
-  # 2. Signature verified against the LIVE bundle. An unverifiable signature
-  # (bundle missing, cosign unavailable, sig invalid) is a SOFT fallback
-  # with the reason; the cached archive is ignored.
-  if ! verify_signature "$sums_dir/$sums" "$sums_dir/${sums}.bundle"; then
-    warn_fallback "$sums for $tag could not be verified; the cached archive is ignored for this run and nothing was consumed"
+  # 2. Signature verified against the LIVE bundle, from the identity that
+  # produced this artifact kind. An unverifiable signature (bundle missing,
+  # cosign unavailable, sig invalid, wrong identity) is a SOFT fallback with
+  # the reason; the cached archive is ignored. Edge/commit identity comes
+  # from the RESOLVED tag, which carries the branch.
+  local identity_ref="$ref" id_re id_desc what
+  if [[ "$kind" != "version" ]]; then
+    identity_ref="$tag"
+  fi
+  if ! required_identity "$kind" "$identity_ref" "$repo" id_re id_desc what; then
+    fallback "resolved release tag $tag does not identify a master-* or next-* edge build"
+    return 0
+  fi
+  if ! verify_signature "$sums_dir/$sums" "$sums_dir/${sums}.bundle" "$id_re" "$id_desc" "$what"; then
+    warn_fallback "${what}: $sums is not signed by ${id_desc}; the cached archive is ignored for this run and nothing was consumed"
     return 0
   fi
 

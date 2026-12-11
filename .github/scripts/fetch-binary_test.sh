@@ -68,7 +68,7 @@ printf '%s\n' "$*" >> "$GH_FAKE_CALL_LOG"
 if [[ "${1:-}" == "api" ]]; then
   # The --jq filtering is faked: the response IS the resolved release tag.
   if [[ "${GH_FAKE_API_EMPTY:-false}" != "true" ]]; then
-    printf '%s\n' "${GH_FAKE_API_TAG:-fake-release}"
+    printf '%s\n' "${GH_FAKE_API_TAG:-master-fake}"
   fi
   exit 0
 fi
@@ -114,6 +114,27 @@ cat > "$fake_bin/cosign" <<'EOF'
 set -euo pipefail
 printf '%s\n' "$*" >> "$COSIGN_FAKE_CALL_LOG"
 if [[ "${COSIGN_FAKE_FAIL:-false}" == "true" ]]; then
+  echo "Error: no matching signatures"
+  exit 1
+fi
+# When COSIGN_FAKE_IDENTITY is set the fake cosign behaves like the real
+# one for identity purposes: verify the --certificate-identity-regexp
+# against the emulated certificate identity.
+if [[ -n "${COSIGN_FAKE_IDENTITY:-}" ]]; then
+  re=""
+  while (( $# > 0 )); do
+    if [[ "$1" == "--certificate-identity-regexp" ]]; then
+      re="$2"
+      break
+    fi
+    shift
+  done
+  if [[ "$COSIGN_FAKE_IDENTITY" =~ $re ]]; then
+    echo "signature verified for $COSIGN_FAKE_IDENTITY"
+    exit 0
+  fi
+  echo "Error: no matching signatures"
+  echo "certificate: $COSIGN_FAKE_IDENTITY"
   exit 1
 fi
 EOF
@@ -166,6 +187,7 @@ run_fetch() {
     GH_FAKE_API_EMPTY="${GH_FAKE_API_EMPTY:-false}" \
     GH_FAKE_DOWNLOAD_FAIL="${GH_FAKE_DOWNLOAD_FAIL:-false}" \
     COSIGN_FAKE_FAIL="${COSIGN_FAKE_FAIL:-false}" \
+    COSIGN_FAKE_IDENTITY="${COSIGN_FAKE_IDENTITY:-}" \
     GH_FAKE_API_TAG="${GH_FAKE_API_TAG:-}" \
     GH_FAKE_TAG2="${GH_FAKE_TAG2:-}" \
     GH_FAKE_FIXTURE2="${GH_FAKE_FIXTURE2:-}" \
@@ -181,7 +203,7 @@ good_fixture="$test_root/fixtures/good"
 make_fixture "$good_fixture" "$source_hash" "$artifact_commit"
 sums_digest=$(cd "$good_fixture" && sha256sum "reeve_${artifact_commit}_linux_amd64.tar.gz" | cut -d' ' -f1)
 
-# The cache stores one archive per RESOLVED release tag (fake-release for
+# The cache stores one archive per RESOLVED release tag (master-fake for
 # the fake api in these tests).
 good_cached_dir="$test_root/cached-good"
 mkdir -p "$good_cached_dir"
@@ -191,12 +213,12 @@ mkdir -p "$good_cached_dir"
 REEVE_ARCHIVE_DIR="$good_cached_dir"
 cold_dir=$(run_fetch cold-hit "$commit_ref" "$good_fixture")
 assert_contains "$(cat "$cold_dir/output")" "fetched=true"
-assert_contains "$(cat "$cold_dir/output")" "resolved-tag=fake-release"
+assert_contains "$(cat "$cold_dir/output")" "resolved-tag=master-fake"
 assert_contains "$(cat "$cold_dir/output")" "cache-save=true"
 [[ -x "$cold_dir/reeve" ]] || fail "cold hit did not install an executable"
 assert_contains "$(cat "$cold_dir/log")" "Using prebuilt binary: reeve fixture"
 assert_contains "$(cat "$cold_dir/cosign.calls")" "verify-blob"
-[[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "cold hit did not store the verified archive under the resolved tag"
+[[ -f "$good_cached_dir/master-fake.tar.gz" ]] || fail "cold hit did not store the verified archive under the resolved tag"
 
 # Policy row: cached archive for THIS tag is re-verified against the LIVE
 # signed checksums each run and is NOT re-downloaded.
@@ -208,8 +230,8 @@ assert_eq "$(cat "$cached_dir/output")" fetched=true
 if grep -q 'cache-save=true' "$cached_dir/output"; then
   fail "an already cached tag must not request an immutable-key overwrite"
 fi
-assert_contains "$(cat "$cached_dir/log")" "Using cached prebuilt archive for fake-release"
-if grep -q "release download fake-release --repo reeveops/reeve --pattern reeve_${artifact_commit}_linux_amd64.tar.gz" "$cached_dir/gh.calls"; then
+assert_contains "$(cat "$cached_dir/log")" "Using cached prebuilt archive for master-fake"
+if grep -q "release download master-fake --repo reeveops/reeve --pattern reeve_${artifact_commit}_linux_amd64.tar.gz" "$cached_dir/gh.calls"; then
   fail "cache hit must not re-download the release asset"
 fi
 
@@ -218,8 +240,8 @@ fi
 # digest, cache key; nothing extracted.
 tampered_cached_dir="$test_root/cached-bad"
 mkdir -p "$tampered_cached_dir"
-cp "$good_fixture/reeve_${artifact_commit}_linux_amd64.tar.gz" "$tampered_cached_dir/fake-release.tar.gz"
-printf 'tamper' >> "$tampered_cached_dir/fake-release.tar.gz"
+cp "$good_fixture/reeve_${artifact_commit}_linux_amd64.tar.gz" "$tampered_cached_dir/master-fake.tar.gz"
+printf 'tamper' >> "$tampered_cached_dir/master-fake.tar.gz"
 REEVE_ARCHIVE_DIR="$tampered_cached_dir"
 REEVE_CACHE_KEY="reeve-asset-v1-test-key"
 tampered_dir=$(run_fetch tampered-cache "$commit_ref" "$good_fixture")
@@ -229,7 +251,7 @@ if [[ "$(cat "$tampered_dir/code")" -eq 0 ]]; then
 fi
 assert_eq "$(cat "$tampered_dir/output")" fetched=false
 [[ ! -e "$tampered_dir/reeve" ]] || fail "tampered cache installed a binary"
-assert_contains "$(cat "$tampered_dir/log")" "digest mismatch for the cached archive of fake-release"
+assert_contains "$(cat "$tampered_dir/log")" "digest mismatch for the cached archive of master-fake"
 assert_contains "$(cat "$tampered_dir/log")" "reeve-asset-v1-test-key"
 assert_contains "$(cat "$tampered_dir/log")" "expected $sums_digest"
 
@@ -243,10 +265,10 @@ unset GH_FAKE_DOWNLOAD_FAIL REEVE_ARCHIVE_DIR REEVE_CACHE_KEY
 assert_eq "$(cat "$sums_dir_fail/output")" fetched=false
 [[ "$(cat "$sums_dir_fail/code")" -eq 0 ]] || fail "a sums fetch failure must be a soft fallback, not a failed run"
 [[ ! -e "$sums_dir_fail/reeve" ]] || fail "sums fetch failure installed a binary"
-assert_contains "$(cat "$sums_dir_fail/log")" "could not be fetched for fake-release"
+assert_contains "$(cat "$sums_dir_fail/log")" "could not be fetched for master-fake"
 assert_contains "$(cat "$sums_dir_fail/log")" "gh: simulated release download failure (HTTP 502)"
 assert_contains "$(cat "$sums_dir_fail/log")" "cached archive is ignored"
-[[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "the cached archive must not be touched on a sums fetch failure"
+[[ -f "$good_cached_dir/master-fake.tar.gz" ]] || fail "the cached archive must not be touched on a sums fetch failure"
 assert_contains "$(cat "$sums_dir_fail/log")" "::warning title=reeve prebuilt not verified::"
 [[ "$(grep -c -- '--pattern checksums.txt ' "$sums_dir_fail/gh.calls" || true)" -eq 3 ]] || fail "the checksums fetch must be tried three times: $(cat "$sums_dir_fail/gh.calls")"
 
@@ -256,9 +278,9 @@ no_cosign_dir=$(run_fetch cosign-unavailable "$commit_ref" "$good_fixture" "$fak
 unset REEVE_ARCHIVE_DIR
 assert_eq "$(cat "$no_cosign_dir/output")" fetched=false
 [[ "$(cat "$no_cosign_dir/code")" -eq 0 ]] || fail "a missing verifier must be a soft fallback, not a failed run"
-assert_contains "$(cat "$no_cosign_dir/log")" "could not be verified"
+assert_contains "$(cat "$no_cosign_dir/log")" "is not signed by edge-build.yml@refs/heads/master"
 assert_contains "$(cat "$no_cosign_dir/log")" "cached archive is ignored"
-[[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "the cached archive must not be touched when cosign is unavailable"
+[[ -f "$good_cached_dir/master-fake.tar.gz" ]] || fail "the cached archive must not be touched when cosign is unavailable"
 
 # Policy row: signature that does not verify -> SOFT fallback; cached
 # archive ignored.
@@ -270,8 +292,8 @@ assert_eq "$(cat "$bad_signature_dir/output")" fetched=false
 [[ "$(cat "$bad_signature_dir/code")" -eq 0 ]] || fail "an unverifiable signature must be a soft fallback, not a failed run"
 [[ ! -e "$bad_signature_dir/reeve" ]] || fail "bad signature installed a binary"
 assert_contains "$(cat "$bad_signature_dir/log")" "signature verification FAILED"
-assert_contains "$(cat "$bad_signature_dir/log")" "could not be verified; the cached archive is ignored"
-[[ -f "$good_cached_dir/fake-release.tar.gz" ]] || fail "the cached archive must not be touched on a bad signature"
+assert_contains "$(cat "$bad_signature_dir/log")" "is not signed by edge-build.yml@refs/heads/master; the cached archive is ignored"
+[[ -f "$good_cached_dir/master-fake.tar.gz" ]] || fail "the cached archive must not be touched on a bad signature"
 assert_contains "$(cat "$bad_signature_dir/log")" "::warning title=reeve prebuilt not verified::"
 
 # The commit-kind resolver must request the FULL-SHA asset name.
@@ -346,7 +368,7 @@ if [[ "$(cat "$bad_checksum_dir/code")" -eq 0 ]]; then
 fi
 assert_eq "$(cat "$bad_checksum_dir/output")" fetched=false
 [[ ! -e "$bad_checksum_dir/reeve" ]] || fail "bad checksum installed a binary"
-assert_contains "$(cat "$bad_checksum_dir/log")" "digest mismatch for the freshly downloaded archive of fake-release"
+assert_contains "$(cat "$bad_checksum_dir/log")" "digest mismatch for the freshly downloaded archive of master-fake"
 assert_contains "$(cat "$bad_checksum_dir/log")" "expected $sums_digest"
 
 # Policy row: a verified binary that will not execute -> SOFT fallback with
@@ -457,6 +479,104 @@ if [[ "$(cat "$edge_tamper_dir/code")" -eq 0 ]]; then
   fail "a tampered same-tag edge archive must fail the fetch"
 fi
 assert_contains "$(cat "$edge_tamper_dir/log")" "digest mismatch for the cached archive of master-bbbb"
+
+# The signing identity is scoped per artifact kind (the maintainer decision:
+# everything with a version tag is signed by a run on that tag; per-commit
+# builds by the edge workflow on the resolved release tag's branch).
+required_identity version v0.9.0 reeveops/reeve id_re id_desc id_what
+assert_eq "$id_re" '^https://github\.com/reeveops/reeve/\.github/workflows/release\.yml@refs/tags/v0\.9\.0$'
+assert_eq "$id_desc" 'release.yml@refs/tags/v0.9.0'
+assert_eq "$id_what" 'version v0.9.0'
+required_identity commit master-0123456 reeveops/reeve id_re id_desc id_what
+assert_eq "$id_re" '^https://github\.com/reeveops/reeve/\.github/workflows/edge-build\.yml@refs/heads/master$'
+assert_eq "$id_desc" 'edge-build.yml@refs/heads/master'
+required_identity commit next-191b271 reeveops/reeve id_re id_desc id_what
+assert_eq "$id_re" '^https://github\.com/reeveops/reeve/\.github/workflows/edge-build\.yml@refs/heads/next$'
+assert_eq "$id_desc" 'edge-build.yml@refs/heads/next'
+assert_eq "$id_what" 'per-commit next build next-191b271'
+if required_identity commit "$commit_ref" reeveops/reeve id_re id_desc id_what; then
+  fail "a raw commit SHA has no branch; identity must come from the resolved tag"
+fi
+required_identity version v0.9.0-rc.1 someone.example/forks/reeve id_re id_desc id_what
+assert_eq "$id_re" '^https://github\.com/someone\.example/forks/reeve/\.github/workflows/release\.yml@refs/tags/v0\.9\.0-rc\.1$'
+
+# A version tag verified against the release-tag identity is accepted. The
+# release asset carries the version in its name, so the fixture must too.
+version_fixture="$test_root/fixtures/version"
+cp -R "$good_fixture" "$version_fixture"
+(
+  cd "$version_fixture" &&
+    mv "reeve_${artifact_commit}_linux_amd64.tar.gz" reeve_0.9.0_linux_amd64.tar.gz &&
+    sha256sum reeve_0.9.0_linux_amd64.tar.gz source-hash.txt > checksums.txt
+)
+COSIGN_FAKE_IDENTITY="https://github.com/reeveops/reeve/.github/workflows/release.yml@refs/tags/v0.9.0"
+version_dir=$(run_fetch version-signed-from-tag v0.9.0 "$version_fixture")
+unset COSIGN_FAKE_IDENTITY
+assert_eq "$(cat "$version_dir/output")" fetched=true
+[[ -x "$version_dir/reeve" ]] || fail "version fetch did not install an executable"
+assert_contains "$(cat "$version_dir/log")" "signature verified (cosign keyless)"
+assert_contains "$(cat "$version_dir/cosign.calls")" 'release\.yml@refs/tags/v0\.9\.0'
+if grep -q 'refs/(heads|tags)' "$version_dir/cosign.calls"; then
+  fail "the identity must be scoped to this version's tag, not any workflow or ref"
+fi
+
+# A per-commit build verified against the edge-on-master identity is accepted.
+GH_FAKE_API_TAG="master-$artifact_commit"
+COSIGN_FAKE_IDENTITY="https://github.com/reeveops/reeve/.github/workflows/edge-build.yml@refs/heads/master"
+edge_dir=$(run_fetch edge-signed-from-master master "$good_fixture")
+unset COSIGN_FAKE_IDENTITY GH_FAKE_API_TAG
+assert_eq "$(cat "$edge_dir/output")" fetched=true
+assert_contains "$(cat "$edge_dir/cosign.calls")" 'edge-build\.yml@refs/heads/master'
+if grep -q 'refs/(heads|tags)' "$edge_dir/cosign.calls"; then
+  fail "per-commit builds must pin one exact edge branch, not any workflow or ref"
+fi
+
+# next edge releases verify on next, not the old hardcoded master identity.
+GH_FAKE_API_TAG="next-$artifact_commit"
+COSIGN_FAKE_IDENTITY="https://github.com/reeveops/reeve/.github/workflows/edge-build.yml@refs/heads/next"
+next_dir=$(run_fetch edge-signed-from-next next "$good_fixture")
+unset COSIGN_FAKE_IDENTITY GH_FAKE_API_TAG
+assert_eq "$(cat "$next_dir/output")" fetched=true
+assert_contains "$(cat "$next_dir/cosign.calls")" 'edge-build\.yml@refs/heads/next'
+
+# A full commit SHA that resolves to a next-* release also uses next.
+GH_FAKE_API_TAG=next-191b271
+COSIGN_FAKE_IDENTITY="https://github.com/reeveops/reeve/.github/workflows/edge-build.yml@refs/heads/next"
+commit_next_dir=$(run_fetch commit-selecting-next "$commit_ref" "$good_fixture")
+unset COSIGN_FAKE_IDENTITY GH_FAKE_API_TAG
+assert_eq "$(cat "$commit_next_dir/output")" fetched=true
+assert_contains "$(cat "$commit_next_dir/cosign.calls")" 'edge-build\.yml@refs/heads/next'
+
+# A next artifact signed on master is refused. The diagnostic names the
+# resolved version, required identity, found identity, and next step.
+GH_FAKE_API_TAG=next-191b271
+COSIGN_FAKE_IDENTITY="https://github.com/reeveops/reeve/.github/workflows/edge-build.yml@refs/heads/master"
+wrong_branch_dir=$(run_fetch next-signed-from-master-refused "$commit_ref" "$good_fixture")
+unset COSIGN_FAKE_IDENTITY GH_FAKE_API_TAG
+assert_eq "$(cat "$wrong_branch_dir/output")" fetched=false
+[[ ! -e "$wrong_branch_dir/reeve" ]] || fail "a wrong-branch signature installed a binary"
+wrong_branch_log="$(cat "$wrong_branch_dir/log")"
+assert_contains "$wrong_branch_log" "signature verification FAILED for per-commit next build next-191b271"
+assert_contains "$wrong_branch_log" "must identify edge-build.yml@refs/heads/next"
+assert_contains "$wrong_branch_log" "certificate: https://github.com/reeveops/reeve/.github/workflows/edge-build.yml@refs/heads/master"
+assert_contains "$wrong_branch_log" "next step: the prebuilt binary is NOT used; this run builds reeve from source"
+assert_contains "$wrong_branch_log" "::warning title=reeve prebuilt not verified::per-commit next build next-191b271: checksums.txt is not signed by edge-build.yml@refs/heads/next"
+
+# A version tag signed the OLD way (release.yml on master, as v0.9.0 and
+# earlier were) is REFUSED: the refusal names the version, the identity
+# required, the identity cosign found, and what happens next.
+COSIGN_FAKE_IDENTITY="https://github.com/reeveops/reeve/.github/workflows/release.yml@refs/heads/master"
+old_signed_dir=$(run_fetch version-signed-from-master-refused v0.9.0 "$version_fixture")
+unset COSIGN_FAKE_IDENTITY
+assert_eq "$(cat "$old_signed_dir/output")" fetched=false
+[[ ! -e "$old_signed_dir/reeve" ]] || fail "a wrong-identity signature installed a binary"
+old_log="$(cat "$old_signed_dir/log")"
+assert_contains "$old_log" "signature verification FAILED for version v0.9.0"
+assert_contains "$old_log" "must identify release.yml@refs/tags/v0.9.0"
+assert_contains "$old_log" "certificate: https://github.com/reeveops/reeve/.github/workflows/release.yml@refs/heads/master"
+assert_contains "$old_log" "the prebuilt binary is NOT used"
+assert_contains "$old_log" "falling back to source build"
+assert_contains "$old_log" "::warning title=reeve prebuilt not verified::version v0.9.0: checksums.txt is not signed by release.yml@refs/tags/v0.9.0"
 
 step_block() {
   local name="$1"
