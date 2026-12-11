@@ -226,3 +226,49 @@ func codeownerApprovers(resolved map[string][]string) []string {
 	}
 	return out
 }
+
+// zeroChecksOptIn decides whether zero observed checks pass the
+// required-checks gate. The PR head can edit preconditions.allow_zero_checks
+// to turn the gate off for itself. The config value counts only when the PR
+// changes no .reeve config file. The `--allow-zero-checks` flag
+// comes from the workflow and always counts. note is non-empty when the
+// config value was set and ignored.
+func zeroChecksOptIn(fromConfig, fromFlag bool, changed []string) (allow bool, note string) {
+	if fromFlag {
+		return true, ""
+	}
+	if !fromConfig {
+		return false, ""
+	}
+	if edited := reeveConfigEdits(changed); len(edited) > 0 {
+		return false, fmt.Sprintf(
+			"preconditions.allow_zero_checks was not used because this PR changes %s. Merge the config change in its own PR first, or pass --allow-zero-checks in the workflow.",
+			strings.Join(edited, ", "))
+	}
+	return true, ""
+}
+
+// reeveConfigEdits returns the changed paths that are reeve config files.
+// changed is relative to the reeve root, where the .reeve directory lives.
+func reeveConfigEdits(changed []string) []string {
+	var out []string
+	for _, f := range changed {
+		if strings.HasPrefix(f, ".reeve/") && (strings.HasSuffix(f, ".yaml") || strings.HasSuffix(f, ".yml")) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// applyZeroChecksNote logs an ignored allow_zero_checks. When the checks
+// gate failed, it puts the reason first in the failure list, so the PR
+// comment names it.
+func applyZeroChecksNote(gi *gateInputs, note string) {
+	if note == "" {
+		return
+	}
+	slog.Warn(note)
+	if !gi.ChecksGreen {
+		gi.FailingChecks = append([]string{note}, gi.FailingChecks...)
+	}
+}

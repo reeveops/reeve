@@ -31,3 +31,23 @@ run-layer redactor before reaching gate traces, logs, or comments.
   `preconditions.allow_zero_checks: true`
 - **WHEN** the required-checks gate evaluates
 - **THEN** the gate passes for lack of other checks
+
+### Requirement: The PR head cannot opt itself out of the zero-checks denial
+
+The PR head can edit `preconditions.allow_zero_checks`.
+Reeve MUST use the config value only when the PR changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
+When the PR changes one, the value MUST be ignored and logged, and the refusal MUST name the ignored key and the changed files.
+The `--allow-zero-checks` flag comes from the workflow and MUST apply on every PR.
+
+#### Scenario: A PR sets allow_zero_checks in its own config
+
+- **GIVEN** `require_checks_passing: true`, a commit with zero checks, and a PR that sets `preconditions.allow_zero_checks: true` in `.reeve/shared.yaml`
+- **WHEN** the required-checks gate evaluates
+- **THEN** the apply is denied
+- **AND** the refusal starts with `preconditions.allow_zero_checks was not used because this PR changes .reeve/shared.yaml`
+
+#### Scenario: The flag on a PR that changes config
+
+- **GIVEN** a commit with zero checks, a PR that changes `.reeve/shared.yaml`, and `--allow-zero-checks` in the workflow
+- **WHEN** the required-checks gate evaluates
+- **THEN** the gate passes

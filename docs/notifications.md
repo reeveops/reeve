@@ -43,8 +43,8 @@ Valid `on:` values, in lifecycle order:
 | `planning` | PR flow | Preview run started (timeline event) |
 | `plan` | PR flow | Preview finished; pending approval |
 | `ready` | PR flow | `/reeve ready` or a ready-for-review event with a successful plan |
-| `approved` | PR flow | Preconditions passed; apply imminent |
-| `applying` | PR flow | Apply loop started |
+| `approved` | PR flow | Gates passed for at least one stack. Lists only the passing stacks. |
+| `applying` | PR flow | The apply phase started. Lists only the passing stacks. |
 | `applied` | PR flow | Apply finished successfully |
 | `failed` | PR flow | Apply errored |
 | `blocked` | PR flow | Apply blocked (gates/locks) |
@@ -53,6 +53,8 @@ Valid `on:` values, in lifecycle order:
 | `drift_ongoing` | drift | Still drifted since the last run |
 | `drift_resolved` | drift | Was drifted, now clean |
 | `check_failed` | drift | Drift check errored |
+
+A run whose gates deny every stack sends neither `approved` nor `applying`. The gate comment names the gate.
 | `check_recovered` | drift | First successful check after a failed one — the all-clear for `check_failed`. Channels subscribed to `check_failed` receive it implicitly where resolution matters (`pagerduty` resolves the incident, `github_issue` closes the issue) |
 
 Unknown names in `on:` fail `reeve lint` / config load. A channel with an

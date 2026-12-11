@@ -275,3 +275,34 @@ func TestGateDeniedDequeueKeepsOtherRunEntries(t *testing.T) {
 		t.Fatalf("another PR's queue entry must survive: %+v", l.Queue)
 	}
 }
+
+// TestQueuedPrRerunWaitsForLock pins the re-run of a queued PR. The apply
+// reports the lock wait, as the first run did, and the PR keeps its place.
+// The raw "already queued" error never reaches the comment.
+func TestQueuedPrRerunWaitsForLock(t *testing.T) {
+	ctx := context.Background()
+
+	fv := &bgVCS{changed: []string{"projects/api/main.ts"}, headSHA: bgSHA}
+	in, ls := applyQueueFixture(t, fv, true)
+	if _, ok, err := ls.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 18, RunID: "first-run", Actor: "author"}, time.Hour); err != nil || ok {
+		t.Fatalf("seed PR 18 in the queue: ok=%v err=%v", ok, err)
+	}
+
+	out, err := Apply(ctx, in)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !out.Blocked || out.Failed {
+		t.Fatalf("re-run must be blocked by the lock, not failed: %+v", out)
+	}
+	if strings.Contains(fv.allComments(), "already queued") {
+		t.Fatalf("raw queue error reached the PR comment:\n%s", fv.allComments())
+	}
+	l, _, err := ls.Get(ctx, "api", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Queue) != 2 || l.Queue[0].PR != 19 || l.Queue[1].PR != 18 {
+		t.Fatalf("queue = %+v, want PR 19 then PR 18", l.Queue)
+	}
+}

@@ -113,16 +113,21 @@ func (s *Store) snapshotFor(ctx context.Context, key string) (lockSnapshot, bool
 }
 
 // TryAcquire runs the acquire transition with optimistic concurrency.
-// Returns acquired=true if the caller holds the lock after the call.
-// acquired=false means the caller is queued - or, when the error is
-// corelocks.ErrHeldBySamePR, that a different run of the same PR holds
-// the lock and the caller must back off. The updated lock is always
-// returned.
+// acquired=true means the caller holds the lock after the call.
+// acquired=false means the caller is queued. A PR already in the queue
+// keeps its place. With corelocks.ErrHeldBySamePR, a different run of the
+// same PR holds the lock and the caller must back off. The updated lock is
+// always returned.
 func (s *Store) TryAcquire(ctx context.Context, project, stack string, applicant corelocks.Holder, ttl time.Duration) (corelocks.Lock, bool, error) {
 	return s.mutate(ctx, project, stack, func(cur corelocks.Lock) (corelocks.Lock, bool, error) {
 		next, ok, err := corelocks.TryAcquire(cur, applicant, ttl, s.Now())
 		if errors.Is(err, corelocks.ErrAlreadyHolder) {
 			return next, true, nil // idempotent success
+		}
+		if errors.Is(err, corelocks.ErrAlreadyQueued) {
+			// A re-run of a queued PR keeps its place and reports the
+			// same lock wait as the first run.
+			return next, false, nil
 		}
 		return next, ok, err
 	})

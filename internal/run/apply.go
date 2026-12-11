@@ -371,19 +371,18 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 
 	// 2. Per-stack context: PR + checks + upstream-commits + approvals + CODEOWNERS.
 	preCfg := toPreconditionsConfig(in.Shared)
+	allowZero, zeroNote := zeroChecksOptIn(preCfg.AllowZeroChecks, in.AllowZeroChecks, changed)
 	gi, err := gatherGateInputs(ctx, in.VCS, in.Shared, in.CommentApproval,
 		in.PRNumber, pr, in.CommitSHA, changed,
 		vcs.ChecksGreenOpts{
-			IgnoreRunID: in.CIRunID,
-			IgnoreNames: in.SelfCheckNames,
-			// Config opt-out OR the CLI override: zero observed checks is
-			// a denial unless this repository declares it has no other
-			// checks.
-			AllowZeroChecks: preCfg.AllowZeroChecks || in.AllowZeroChecks,
+			IgnoreRunID:     in.CIRunID,
+			IgnoreNames:     in.SelfCheckNames,
+			AllowZeroChecks: allowZero,
 		})
 	if err != nil {
 		return nil, err
 	}
+	applyZeroChecksNote(gi, zeroNote)
 	// Apply fails closed on an unreadable gate input: an API outage must not
 	// silently pass a gate. The error is propagated so callers can tell
 	// "checks failed" from "checks could not be evaluated".

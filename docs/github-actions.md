@@ -183,6 +183,9 @@ Use the triggers and permissions from the GitOps caller and arrange bucket authe
 
 When a job sets the action's `command` input on an `issue_comment` or `pull_request_review` event, the commenter must pass the same bot guard and `allowed-associations` check as a typed comment command.
 A refused command fails the step and names the actor and association.
+The action also replies on the PR with the refusal, using the `github-token` input.
+That token needs `issues: write` or `pull-requests: write`.
+Without it, the reply is not posted, the step logs `warning: could not post the refusal reply on PR #<N>`, and the refusal still fails the step.
 Workflows that passed `command` on comment events for unlisted actors must add those associations or stop passing `command`.
 On `workflow_dispatch`, `schedule`, and `push`, `command` dispatches without an actor check.
 Keep credentialed preparation restricted to trusted events; the action's internal classifier cannot protect an earlier custom step.

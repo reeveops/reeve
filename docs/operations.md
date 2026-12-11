@@ -65,7 +65,8 @@ reeve locks unlock --pr 123
 Lock holders are identified by PR and run ID; a concurrent run of the same PR cannot adopt an unexpired holder.
 Successful apply releases its locks and removes its PR from remaining queue entries.
 An apply blocked only by the lock stays queued and is promoted when the holder finishes.
-An apply blocked by any other gate leaves the queue and says `Removed from the lock queue for <stack>`; re-run `/reeve apply` once that gate passes.
+An apply blocked by any other gate leaves the queue and says `Removed from the lock queue for <stack>`. Re-run `/reeve apply` once that gate passes.
+A re-run of a PR that is still in the queue keeps its place and reports the same lock wait.
 
 PR-scoped removal affects only that PR's entries and does not require the administrative override policy.
 An active holder is refused unless `--force` is supplied; verify the owning apply has stopped before forcing removal.
@@ -75,8 +76,10 @@ Administrative `reeve locks unlock api/prod` without `--pr` can clear another PR
 Team slugs such as `@org/sre-leads` are not expanded and match no one.
 An empty or unset list denies every force-unlock with `force-unlock refused: locking.admin_override.allowed is empty`.
 The actor comes from `--actor`, `$GITHUB_ACTOR`, or `$USER`, so the list guards against mistakes and is not authentication.
+Reeve reads the list from the `.reeve/shared.yaml` in the directory where you run the command. Run it from a checkout of the default branch.
+The action never runs this path: `/reeve unlock` comments always pass `--pr`.
 
-Upgrading: before this release an unset list allowed anyone. Add the operators who run `reeve locks unlock <project/stack>` to the list first.
+Upgrading: before v0.10.0, an unset list allowed anyone. Add the operators who run `reeve locks unlock <project/stack>` to the list first.
 
 Every forced unlock (admin, `--pr N --force`, or `/reeve unlock --force`) writes two audit entries under `audit/YYYY/MM/DD/`:
 
@@ -87,6 +90,21 @@ Every forced unlock (admin, `--pr N --force`, or `/reeve unlock --force`) writes
 
 If the intent entry cannot be written, the unlock refuses with `force-unlock refused: audit record could not be written` and changes nothing.
 Restore access to the bucket's `audit/` prefix, then retry.
+
+### Multi-stack applies
+
+An apply that targets more than one stack runs in two phases:
+
+1. Gate phase. Reeve evaluates the gates of every target stack and takes the lock of every stack that passes. A heartbeat keeps each lock's lease alive.
+2. Apply phase. Reeve applies the passing stacks in order.
+
+Every gate decision is made before the first engine call, against the state before this run applied anything.
+An earlier stack's apply does not re-run a later stack's gates.
+If a later stack depends on an earlier stack's result, apply them in separate runs.
+
+A passing stack's lock is held from the gate phase until its own apply ends.
+A later stack therefore stays locked while the earlier stacks apply, and other PRs queue behind it for that time.
+The extra hold is about the sum of the apply times of the stacks ahead of it in the run.
 
 ### Which holds expire
 
@@ -117,7 +135,7 @@ A run of the holder PR is refused only while another run of that PR is applying 
 
 ### Mixed versions
 
-v0.8.0 and earlier do not read the `hold_started` field.
+v0.9.0 and earlier do not read the `hold_started` field.
 They reap a started hold at the TTL and rewrite the lock without it.
 Upgrade every workflow that touches the same bucket, including drift and maintenance jobs, before relying on started holds.
 

@@ -39,3 +39,16 @@ MUST be reported instead of silently swallowed.
 - **GIVEN** PR A's apply queued for a held lock with all other gates green
 - **WHEN** A's gate evaluation blocks on `lock_acquirable`
 - **THEN** A's queue entry stays and no removal note is emitted
+
+### Requirement: A queued PR's re-run keeps its place
+
+A new run of a PR already in a stack's lock queue MUST report the lock wait, as the first run did.
+It MUST keep the PR's place in the queue and MUST NOT add a second entry.
+It MUST NOT fail with a raw queue error.
+
+#### Scenario: A queued PR comments /reeve apply again
+
+- **GIVEN** PR A queued behind PR B's hold on a stack
+- **WHEN** PR A runs `/reeve apply` again with every other gate green
+- **THEN** the apply is blocked by the lock and names PR B
+- **AND** PR A keeps its place in the queue
