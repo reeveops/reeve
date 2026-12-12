@@ -214,6 +214,21 @@ func toBreakGlassConfig(s *schemas.Shared) breakglass.Config {
 	return out
 }
 
+// toJustificationPolicy resolves break_glass.justification, with defaults
+// when the block or key is absent (minimum 10 characters, nothing banned).
+func toJustificationPolicy(s *schemas.Shared) breakglass.JustificationPolicy {
+	p := breakglass.DefaultJustificationPolicy()
+	if s == nil || s.BreakGlass == nil {
+		return p
+	}
+	j := s.BreakGlass.Justification
+	if j.MinLength != nil {
+		p.MinLength = *j.MinLength
+	}
+	p.Banned = breakglass.ResolveBanned(j.Banned.UseDefault, j.Banned.Phrases)
+	return p
+}
+
 // toFreezeConfig extracts freeze windows.
 func toFreezeConfig(s *schemas.Shared) freeze.Config {
 	if s == nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/reeveops/reeve/internal/config/schemas"
 	"github.com/reeveops/reeve/internal/core/approvals"
+	"github.com/reeveops/reeve/internal/core/breakglass"
 	"github.com/reeveops/reeve/internal/notify"
 )
 
@@ -297,6 +298,34 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateApprovalBindings(); err != nil {
 		return err
+	}
+	if err := c.validateBreakGlassJustification(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ErrInvalidBreakGlassJustification reports a break_glass.justification
+// setting that cannot be enforced as written.
+var ErrInvalidBreakGlassJustification = errors.New("invalid break_glass.justification setting")
+
+// validateBreakGlassJustification rejects a negative min_length and a
+// banned phrase that is empty after normalization (it could never match,
+// so the operator would believe a phrase is banned when it is not).
+func (c *Config) validateBreakGlassJustification() error {
+	if c.Shared == nil || c.Shared.BreakGlass == nil {
+		return nil
+	}
+	j := c.Shared.BreakGlass.Justification
+	if j.MinLength != nil && *j.MinLength < 0 {
+		return fmt.Errorf("shared.yaml: break_glass.justification.min_length %d: %w: must be 0 (length check off) or positive",
+			*j.MinLength, ErrInvalidBreakGlassJustification)
+	}
+	for _, phrase := range j.Banned.Phrases {
+		if breakglass.NormalizeJustification(phrase) == "" {
+			return fmt.Errorf("shared.yaml: break_glass.justification.banned: %w: phrase %q is empty after removing punctuation and whitespace",
+				ErrInvalidBreakGlassJustification, phrase)
+		}
 	}
 	return nil
 }

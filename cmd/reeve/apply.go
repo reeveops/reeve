@@ -41,6 +41,12 @@ Exit codes:
 	cmd.Flags().String("actor", "", "User triggering the apply (default: $GITHUB_ACTOR)")
 	cmd.Flags().Bool("break-glass", false, "Emergency apply: override approvals (and freeze unless disabled); requires break_glass config and a justification")
 	cmd.Flags().String("justification", "", "Mandatory justification for --break-glass (or parsed from $REEVE_BREAK_GLASS_COMMENT)")
+	// Registered with zero values so cobra prints no "(default ...)": an
+	// unpassed flag leaves the config value in charge.
+	cmd.Flags().Int("justification-min-length", 0,
+		"Minimum break-glass justification length in characters after trimming. 0 turns the length check off. Default: break_glass.justification.min_length, else 10.")
+	cmd.Flags().StringSlice("justification-banned", nil,
+		"Break-glass justifications refused as a whole: `default` for the example list, or comma-separated phrases. Default: break_glass.justification.banned, else off.")
 	cmd.Flags().Bool("allow-zero-checks", false, "Treat a commit with no check runs and no statuses as passing the required-checks gate (overrides preconditions.allow_zero_checks for this run)")
 	cmd.Flags().Bool("refresh", false,
 		"Reconcile state with live infrastructure before applying. Turns plan locking OFF for this run: the applied change set is computed after the refresh, so it is not the plan the PR previewed.")
@@ -130,6 +136,9 @@ func runApply(cmd *cobra.Command, _ []string) (retErr error) {
 			force = force || parsed.Force
 		}
 		bgReq = &run.BreakGlassRequest{Justification: justification}
+		if err := applyJustificationFlags(cmd, bgReq); err != nil {
+			return err
+		}
 	}
 
 	engineCfg := env.engineCfg
@@ -190,6 +199,61 @@ func runApply(cmd *cobra.Command, _ []string) (retErr error) {
 	fmt.Fprintf(cmd.OutOrStdout(), "apply complete (PR #%d, run_id=%s, %d stacks, %ds)\n",
 		pr, out.RunID, len(out.Stacks), out.DurationSec)
 	return nil
+}
+
+// applyJustificationFlags copies --justification-min-length and
+// --justification-banned onto the request when they were passed, so they
+// replace the config values for this run. Unpassed flags leave config in
+// charge.
+func applyJustificationFlags(cmd *cobra.Command, req *run.BreakGlassRequest) error {
+	if f := cmd.Flags().Lookup("justification-min-length"); f != nil && f.Changed {
+		n, err := cmd.Flags().GetInt("justification-min-length")
+		if err != nil {
+			return err
+		}
+		if n < 0 {
+			return fmt.Errorf("--justification-min-length %d: must be 0 (length check off) or positive", n)
+		}
+		req.MinLength = &n
+	}
+	if f := cmd.Flags().Lookup("justification-banned"); f != nil && f.Changed {
+		raw, err := cmd.Flags().GetStringSlice("justification-banned")
+		if err != nil {
+			return err
+		}
+		banned, err := parseBannedFlag(raw)
+		if err != nil {
+			return err
+		}
+		req.Banned = banned
+	}
+	return nil
+}
+
+// parseBannedFlag expands --justification-banned: a lone `default` selects
+// the example list; otherwise every value is a phrase. `default` mixed with
+// other phrases is an error, as in config, rather than banning the literal
+// word "default". A phrase that is
+// empty after removing punctuation and whitespace is an error, matching
+// config validation. An empty result means "nothing banned" for this run.
+func parseBannedFlag(raw []string) ([]string, error) {
+	if len(raw) == 1 && strings.TrimSpace(raw[0]) == breakglass.BannedDefaultKeyword {
+		return breakglass.ResolveBanned(true, nil), nil
+	}
+	out := []string{}
+	for _, p := range raw {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		if strings.TrimSpace(p) == breakglass.BannedDefaultKeyword {
+			return nil, fmt.Errorf("--justification-banned: `default` must be the only value; pass `default` alone for the example list, or list every phrase")
+		}
+		if breakglass.NormalizeJustification(p) == "" {
+			return nil, fmt.Errorf("--justification-banned: phrase %q is empty after removing punctuation and whitespace", p)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // commentApprovalConfig builds the pr_comment source config from the action
