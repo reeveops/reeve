@@ -196,8 +196,8 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	}()
 
 	// Break-glass fail-fast: a justification that fails the policy (empty,
-	// banned phrase, or below the minimum length) never starts a run - no
-	// PR fetch, lock, credential, or engine call.
+	// banned phrase, or below the minimum length) never starts a run. No PR
+	// fetch, lock, credential, or engine call happens.
 	if in.BreakGlass != nil {
 		if err := checkBreakGlassJustification(ctx, in, redactor); err != nil {
 			return nil, err
