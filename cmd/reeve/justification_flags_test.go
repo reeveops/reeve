@@ -25,6 +25,7 @@ func TestJustificationFlags(t *testing.T) {
 		{name: "banned default expands", args: []string{"--justification-banned", "default"}, wantBanned: breakglass.DefaultBanned},
 		{name: "banned list", args: []string{"--justification-banned", "because,see ticket"}, wantBanned: []string{"because", "see ticket"}},
 		{name: "banned empty clears config list", args: []string{"--justification-banned", ""}, wantBanned: []string{}},
+		{name: "default mixed with phrases rejected", args: []string{"--justification-banned", "default,fix"}, wantErr: "must be the only value"},
 		{name: "punctuation-only phrase rejected", args: []string{"--justification-banned", "..."}, wantErr: "empty after removing punctuation"},
 	}
 	for _, tc := range cases {

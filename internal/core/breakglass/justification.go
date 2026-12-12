@@ -65,7 +65,7 @@ func (e *JustificationError) Error() string {
 	case RuleBanned:
 		what = fmt.Sprintf("the justification %q is a banned phrase", e.Phrase)
 	default:
-		what = fmt.Sprintf("the justification is %d characters; the minimum is %d", e.Length, e.MinLength)
+		what = fmt.Sprintf("the justification is %d characters. The minimum is %d", e.Length, e.MinLength)
 	}
 	fix := "Write a real reason"
 	if e.MinLength > 0 {

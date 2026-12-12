@@ -116,20 +116,28 @@ entry. Write what is broken and what the change does, for example
 | Minimum length | 10 characters | a justification shorter than `min_length` after trimming whitespace |
 
 Checks run in that order, so `"n/a"` is reported as a banned phrase, not only
-as too short. `"prod is down"` (12 characters) passes the default.
+as too short. `"prod is down"` (12 characters) passes the default. The length
+counts every character after trimming, punctuation included, so `".........."`
+passes the length check.
 
 ```yaml
 break_glass:
   justification:
-    min_length: 10        # 0 turns the length check off; the empty check stays
+    min_length: 10        # 0 turns the length check off. The empty check stays.
     banned: default       # or a list: ["because", "see ticket"]
 ```
 
 `banned: default` turns on the example list: `because`, `n/a`, `na`,
 `needed`, `fix`, `urgent`, `asap`. A custom list replaces it. Matching ignores
-case, surrounding whitespace, and punctuation, and compares the whole
-justification: `banned: default` refuses `"Fix."` but accepts
+case, surrounding whitespace, and punctuation. It compares the whole
+justification. For example, `banned: default` refuses `"Fix."` but accepts
 `"fix the LB target group"`.
+
+reeve reads this policy from the PR head, like the authorization config. A PR
+can lower `min_length` or drop `banned` in its own `.reeve/shared.yaml`. That
+PR touches an authorizing file, so the audit record and PR comment carry the
+"authorizing config modified in this same PR" flag described in
+[Authorization is head-resolved](#authorization-is-head-resolved-self-add-by-design).
 
 The CLI flags replace the config values for one run:
 
@@ -142,14 +150,14 @@ A refusal fails closed and exits nonzero. The PR gets one comment and the CI
 log gets one `break-glass refused` warning (fields `rule`, `min_length`,
 `length`, `banned_phrase`, `reason`), both redacted, with the same text:
 
-> ⛔ **Break-glass refused:** the justification is 4 characters; the minimum
+> ⛔ **Break-glass refused:** the justification is 4 characters. The minimum
 > is 10. Write a real reason of at least 10 characters, then comment
 > `/reeve breakglass "<justification>" apply` again.
 
-> **Upgrading:** before this check existed, any non-empty justification was
-> accepted. With the default `min_length: 10`, a justification shorter than
-> 10 characters is now refused. Write a longer reason, or set `min_length`
-> lower (`0` restores the old behavior).
+> [!IMPORTANT]
+> Before this check existed, reeve accepted any non-empty justification. With
+> the default `min_length: 10`, reeve now refuses a justification shorter than
+> 10 characters. To restore the old behavior, set `min_length: 0`.
 
 ## Authorization is head-resolved (self-add by design)
 
@@ -232,9 +240,9 @@ Beyond the audit file:
 | Actor matches no source | Denied with a per-source trace; no run |
 | `vcs_bypass` / `groups` configured | "Not yet supported" / "phase 2" error; no run |
 | Malformed comment command | Helpful usage comment posted; no run |
-| Empty justification | Refused before any lock/credential/engine call; log line and PR comment |
-| Justification below `min_length` (default 10) | Refused before any lock/credential/engine call; log line and PR comment |
-| Justification is a banned phrase (opt-in) | Refused before any lock/credential/engine call; log line and PR comment |
+| Empty justification | Refused before any lock, credential, or engine call. Writes a log line and a PR comment. |
+| Justification below `min_length` (default 10) | Refused before any lock, credential, or engine call. Writes a log line and a PR comment. |
+| Justification is a banned phrase (opt-in) | Refused before any lock, credential, or engine call. Writes a log line and a PR comment. |
 
 ## Phase 2 (designed, not implemented)
 

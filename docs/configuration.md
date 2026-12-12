@@ -396,7 +396,7 @@ comment.
 
 | Key | Default | Flag | Effect |
 | --- | --- | --- | --- |
-| `min_length` | `10` | `--justification-min-length` | Minimum characters after trimming whitespace. `0` turns the length check off; an empty justification is still refused. Negative fails at load. |
+| `min_length` | `10` | `--justification-min-length` | Minimum characters after trimming whitespace. `0` turns the length check off. An empty justification is still refused. Negative fails at load. |
 | `banned` | off | `--justification-banned` | `default` for the example list (`because`, `n/a`, `na`, `needed`, `fix`, `urgent`, `asap`), or a list of phrases. Refuses a justification that is only a banned phrase, ignoring case, surrounding whitespace, and punctuation. |
 
 A flag, when passed, replaces the config value for that run.

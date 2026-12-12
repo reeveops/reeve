@@ -85,7 +85,7 @@ apply timeline.
 
 The comment is one line, and the log `reason` carries the same text:
 
-> ⛔ **Break-glass refused:** the justification is 3 characters; the minimum
+> ⛔ **Break-glass refused:** the justification is 3 characters. The minimum
 > is 10. Write a real reason of at least 10 characters, then comment
 > `/reeve breakglass "<reason>" apply` again.
 
