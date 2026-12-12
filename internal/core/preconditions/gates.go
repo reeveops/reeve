@@ -328,7 +328,7 @@ func warn(g GateID, msg string) GateResult {
 func NextStep(g GateID) string {
 	switch g {
 	case GateFork:
-		return "a maintainer applies from a same-repo branch, or opts in per docs/auth.md#fork-pr-policy"
+		return "a maintainer applies from a same-repo branch. Fork applies stay off unless a repo admin enables them (https://github.com/reeveops/reeve/blob/master/docs/auth.md#fork-pr-policy)"
 	case GateDraft:
 		return "mark the PR ready for review, then comment `/reeve apply`"
 	case GateUpToDate:

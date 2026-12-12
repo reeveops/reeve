@@ -225,7 +225,7 @@ func TestApplyRunRefusalWritesLogAndComment(t *testing.T) {
 		t.Errorf("log source/next = %v/%v", rec["source"], rec["next"])
 	}
 	comments := fv.allComments()
-	if !strings.Contains(comments, "apply refused") || !strings.Contains(comments, "next: "+nextPRHead) {
+	if !strings.Contains(comments, "apply refused") || !strings.Contains(comments, "Next: "+nextPRHead) {
 		t.Errorf("timeline comment missing the refusal and next step:\n%s", comments)
 	}
 	if len(engine.applied) != 0 {

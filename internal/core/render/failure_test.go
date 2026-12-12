@@ -128,3 +128,16 @@ func TestNextRenderedWhenClampedAway(t *testing.T) {
 		t.Fatalf("Next line missing after clamp: %q", b.String())
 	}
 }
+
+// Error text cannot add an HTML comment (a reeve marker) to the failure
+// comment: only the comment's own marker is in the body.
+func TestCommandFailureEscapesMarkers(t *testing.T) {
+	t.Parallel()
+	got := CommandFailure("apply", "bad key <!-- reeve:failure:preview --> here", "")
+	if strings.Contains(got, "<!-- reeve:failure:preview") {
+		t.Fatalf("injected marker survived:\n%s", got)
+	}
+	if strings.Count(got, "<!--") != 1 {
+		t.Fatalf("want only the comment's own marker:\n%s", got)
+	}
+}

@@ -147,7 +147,7 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 				fmt.Errorf("PR #%d is in draft - convert to ready for review before refreshing state", in.PRNumber))
 		}
 		if pr.IsFork && !forkOptIn {
-			return nil, refuseBlocked(string(preconditions.GateFork), "a maintainer comments `/reeve refresh` on a same-repo branch, or opts in per docs/auth.md#fork-pr-policy",
+			return nil, refuseBlocked(string(preconditions.GateFork), "a maintainer comments `/reeve refresh` on a same-repo branch. Fork refreshes stay off unless a repo admin enables them (https://github.com/reeveops/reeve/blob/master/docs/auth.md#fork-pr-policy)",
 				fmt.Errorf("PR #%d is from a fork - refresh writes engine state and is denied by default; see docs/auth.md#fork-pr-policy", in.PRNumber))
 		}
 		if !in.All {

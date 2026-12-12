@@ -71,7 +71,7 @@ func TestFailureReporterWritesBothSinks(t *testing.T) {
 			&run.RefusalError{Source: "not_draft_pr", Next: "mark the PR ready", Blocked: true, Err: errors.New("PR is in draft")},
 			"not_draft_pr", "mark the PR ready", "ready refused", "WARN"},
 		{"pr head moved", stageRun, fmt.Errorf("wrap: %w", run.ErrPRHeadMismatch), "pr_head",
-			"the PR head moved during the run; wait for the preview of the new commit, then retry", "ready refused", "WARN"},
+			"the PR head moved during the run. Wait for the preview of the new commit, then retry.", "ready refused", "WARN"},
 		{"invalid expected head", stageRun, fmt.Errorf("wrap: %w", run.ErrExpectedPRHeadInvalid), "expected_head",
 			run.NextExpectedHeadInvalid, "ready refused", "WARN"},
 	}
@@ -168,5 +168,37 @@ func TestPrintErrorRedacts(t *testing.T) {
 	}
 	if strings.Contains(got, "AKIAABCDEFGHIJKLMNOP") {
 		t.Errorf("output %q leaked a key", got)
+	}
+}
+
+type fakeCleaner struct {
+	fakeFailurePoster
+	prefixes []string
+}
+
+func (f *fakeCleaner) DeleteCommentsByMarkerPrefix(_ context.Context, _ int, prefix string, _ int) (int, error) {
+	f.prefixes = append(f.prefixes, prefix)
+	return 1, nil
+}
+
+// A successful run deletes the command's failure comment from an earlier
+// run; a failed run does not.
+func TestFailureReporterClearsOnSuccess(t *testing.T) {
+	c := &fakeCleaner{}
+	rep := newFailureReporter(context.Background(), "apply", 42)
+	rep.poster = c
+	var ok error
+	rep.report(&ok)
+	if len(c.prefixes) != 1 || c.prefixes[0] != "<!-- reeve:failure:apply" {
+		t.Fatalf("delete prefixes = %v, want the apply failure marker", c.prefixes)
+	}
+
+	c2 := &fakeCleaner{}
+	rep2 := newFailureReporter(context.Background(), "apply", 42)
+	rep2.poster = c2
+	fail := errors.New("boom")
+	captureJSON(t, func() { rep2.report(&fail) })
+	if len(c2.prefixes) != 0 {
+		t.Fatalf("failed run deleted comments: %v", c2.prefixes)
 	}
 }

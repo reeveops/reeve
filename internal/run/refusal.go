@@ -22,15 +22,15 @@ const (
 	nextStateAuth = "check the state backend credentials in .reeve/auth.yaml (`reeve lint` validates them), then retry"
 	nextAuth      = "check this stack's credential binding in .reeve/auth.yaml (`reeve lint` validates it), then retry"
 	nextEngine    = "read the engine error above, fix it and push, then retry"
-	nextCancelled = "re-run the workflow; stacks after the cancellation did not run"
+	nextCancelled = "re-run the workflow. Stacks after the cancellation did not run."
 	// The lock messages below are sentences in the error text itself, so
 	// the comment does not repeat them on a separate Next line.
-	nextSamePR          = "wait for it to finish, then re-run `/reeve apply`; this PR keeps the lock."
+	nextSamePR          = "wait for it to finish, then re-run `/reeve apply`. This PR keeps the lock."
 	nextLockLostBefore  = "Run `/reeve preview` and re-run `/reeve apply`."
 	nextLockLostDuring  = "Run `/reeve preview` to see the current state before re-applying."
 	nextHoldNotSecured  = "Re-run `/reeve apply` once the lock store answers again."
 	nextRefreshLockLost = "Run `/reeve preview` to see the current state."
-	nextEngineHeld      = "fix the change and run `/reeve apply` again; this PR keeps the lock until an apply succeeds or it is unlocked"
+	nextEngineHeld      = "fix the change and run `/reeve apply` again. This PR keeps the lock until an apply succeeds or it is unlocked."
 
 	nextPreviewEngine = "fix the error and push, or comment `/reeve preview` to retry"
 )
@@ -38,12 +38,12 @@ const (
 // Next steps for run-level refusals.
 const (
 	nextApplyDefault = "fix the error above, then comment `/reeve apply` again"
-	nextVCS          = "GitHub could not be read, so the gates fail closed; check the token's permissions, then comment `/reeve apply` again"
+	nextVCS          = "GitHub could not be read, so the gates fail closed. Check the token's permissions, then comment `/reeve apply` again."
 	nextDiscovery    = "run `reeve stacks` locally to see the discovery error, fix it and push"
 	// NextExpectedHeadInvalid is the next step for a malformed
 	// REEVE_EXPECTED_HEAD_SHA: waiting for a new preview cannot fix it.
 	NextExpectedHeadInvalid = "set REEVE_EXPECTED_HEAD_SHA in the workflow to the full 40-character lowercase SHA it checked out, then retry"
-	nextPRHead              = "the PR head moved during the run; wait for the preview of the new commit, then comment `/reeve apply`"
+	nextPRHead              = "the PR head moved during the run. Wait for the preview of the new commit, then comment `/reeve apply`."
 	nextPreviewHistory      = "follow docs/operations.md#preview-history-recovery, or push a new commit"
 	nextBreakGlassConfig    = "configure break_glass in .reeve/shared.yaml (see docs/break-glass.md), or use the normal approval path"
 	nextBreakGlassDenied    = "ask an actor listed in break_glass to run it, or use the normal approval path"
@@ -248,7 +248,7 @@ func reportApplyRefusal(ctx context.Context, in ApplyInput, runID string, red *r
 	if blocked {
 		label = "apply refused"
 	}
-	tl.add(pctx, "⛔", label, reason+" — next: "+next)
+	tl.add(pctx, "⛔", label, reason+". Next: "+next)
 }
 
 // AlreadyReported reports whether err is a RefusalError whose refusing code

@@ -483,14 +483,14 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		})
 		if bgErr != nil {
 			// Only a delivered entry suppresses the deferred reporter.
-			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", redactor.Redact(bgErr.Error())+" — next: "+nextBreakGlassConfig)
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", redactor.Redact(bgErr.Error())+". Next: "+nextBreakGlassConfig)
 			outcome = "blocked"
 			return nil, refuseBlocked("break_glass", nextBreakGlassConfig, fmt.Errorf("break-glass authorization: %w", bgErr))
 		}
 		if !dec.Authorized {
 			detail := fmt.Sprintf("actor %s is not authorized: %s", in.Actor, strings.Join(dec.Trace, "; "))
 			// Only a delivered entry suppresses the deferred reporter.
-			refusalCommented = timeline.add(ctx, "⛔", "break-glass denied", redactor.Redact(detail)+" — next: "+nextBreakGlassDenied)
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass denied", redactor.Redact(detail)+". Next: "+nextBreakGlassDenied)
 			outcome = "blocked"
 			return nil, refuseBlocked("break_glass", nextBreakGlassDenied, fmt.Errorf("break-glass denied: %s", detail))
 		}
@@ -543,7 +543,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		}
 		if err := in.AuditWriter.Write(ctx, intent); err != nil && !errors.Is(err, blob.ErrPreconditionFailed) {
 			// Only a delivered entry suppresses the deferred reporter.
-			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply — next: "+nextAudit)
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply. Next: "+nextAudit)
 			return nil, refuse("audit", nextAudit, fmt.Errorf("break-glass intent audit write failed; refusing to apply: %w", err))
 		}
 

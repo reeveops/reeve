@@ -30,8 +30,11 @@ error message is unchanged, so `errors.Is` and existing messages still hold.
 and deferred. The command moves it through stages (`vcs`, `config`, `bucket`,
 `engine`, `setup`, `run`); each stage has one next step. Once the command
 hands off to a run that reports its own failures, the stage is `delegated`
-and the reporter writes nothing. Commands now build the GitHub client before
-loading config, so a config error can be reported on the PR.
+and the reporter writes nothing. If a command fails before its client
+exists, the reporter builds a fallback client with no config. That client
+posts only when `--comment-author` or the token names the comment author.
+Otherwise only the log line is written. After a successful run the command
+deletes its failure comment from an earlier run.
 
 ## Redaction
 

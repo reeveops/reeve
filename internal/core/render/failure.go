@@ -17,7 +17,7 @@ func CommandFailureMarker(op string) string {
 // reason and next must already be redacted; the CI log carries the same two
 // strings. A multi-line reason is joined into one line (see OneLine).
 func CommandFailure(op, reason, next string) string {
-	reason = OneLine(reason, MaxReasonLen)
+	reason = escapeMarkup(OneLine(reason, MaxReasonLen))
 	var b strings.Builder
 	b.WriteString(CommandFailureMarker(op))
 	b.WriteString("\n")
@@ -49,6 +49,13 @@ func OneLine(s string, max int) string {
 		out = string(r[:max-1]) + "…"
 	}
 	return out
+}
+
+// escapeMarkup stops error text from carrying HTML into the comment. The
+// reason can quote a fork PR's own config; an HTML comment in it would add a
+// reeve marker that a later upsert for that marker would edit.
+func escapeMarkup(s string) string {
+	return strings.ReplaceAll(s, "<", "&lt;")
 }
 
 // breakFences keeps text that comes from errors from opening or closing a

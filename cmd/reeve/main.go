@@ -35,7 +35,11 @@ func main() {
 
 // printError writes the command's final error to the CI log in cobra's
 // "Error: ..." shape (the action's unlock arm matches on it), through the
-// redactor: an error can quote a token or a credential from config.
+// credential-rule floor: an error can quote a token or a credential from
+// config. Config adds no redaction rules (BuildRedactor ignores it), so this
+// is the same rule set the reporter's log line uses. The run's invocation
+// redactor is released before this line; a run error that can carry a
+// resolved credential value is redacted with it before it is returned.
 func printError(w io.Writer, err error) {
 	fmt.Fprintln(w, "Error:", run.BuildRedactor(nil).Redact(err.Error()))
 }

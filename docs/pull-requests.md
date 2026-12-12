@@ -28,7 +28,7 @@ Its controller accepts your comments and runs a fixed demonstration within one j
 | Planned changes | Preview found work for this stack. | Review the diff and approval requirements. |
 | No changes | The engine found no resource changes. | No apply is needed for that stack. |
 | Blocked | A gate did not pass; apply did not run for that stack. | Follow the **Next:** line, or use `/reeve explain` for the full gate trace. |
-| Failed | A command or dependency errored. | Follow the **Next:** line; partial applies may need inspection. |
+| Failed | A command or dependency errored. | Follow the **Next:** line. Check the stack for a partial apply. |
 | Already applied | A clean apply was recorded for this commit. | No action; use `--force` only when intentionally repeating it. |
 
 Every blocked or failed stack shows the reason and one next step in the PR
@@ -36,7 +36,12 @@ comment. The Actions log has the same reason and next step on one
 structured line (`source`, `reason`, `next`).
 
 A command that stops before its normal comment, such as on a config error,
-writes the log line and tries to post a failure comment:
+writes the log line and tries to post a failure comment, `reeve <op>
+failed`, with the reason and next step:
+
+- Each command keeps one failure comment. A retry that fails again edits
+  it instead of adding a new one.
+- The next successful run of the same command deletes it.
 
 - The comment posts only when reeve can tell which comments are its own:
   from `--comment-author`, `comments.author` when config loaded, or the
