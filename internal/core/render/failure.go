@@ -34,7 +34,7 @@ func CommandFailure(op, reason, next string) string {
 const MaxReasonLen = 500
 
 // OneLine joins every non-empty line of s with "; " and clamps the result to
-// max runes, so a multi-line error keeps the lines that say what to fix
+// max runes, the "…" included (max <= 0 means no limit), so a multi-line error keeps the lines that say what to fix
 // (a YAML error names the line and the problem on its second line). s must
 // already be redacted.
 func OneLine(s string, max int) string {
@@ -46,7 +46,7 @@ func OneLine(s string, max int) string {
 	}
 	out := strings.Join(parts, "; ")
 	if r := []rune(out); max > 0 && len(r) > max {
-		out = string(r[:max]) + "…"
+		out = string(r[:max-1]) + "…"
 	}
 	return out
 }

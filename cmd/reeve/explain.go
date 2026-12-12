@@ -42,6 +42,7 @@ func runExplain(cmd *cobra.Command, _ []string) (retErr error) {
 	// and next step.
 	rep := newFailureReporter(ctx, "explain", pr)
 	defer rep.report(&retErr)
+	rep.fallbackClient(cmd)
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runURL := flagStringOrEnv(cmd, "run-url", "")
 	repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
@@ -60,7 +61,6 @@ func runExplain(cmd *cobra.Command, _ []string) (retErr error) {
 	if pr == 0 || repoFull == "" || token == "" {
 		return fmt.Errorf("explain requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN)")
 	}
-	rep.fallbackClient(cmd, token, repoFull)
 
 	rep.at(stageConfig)
 	cfg, err := config.Load(root)

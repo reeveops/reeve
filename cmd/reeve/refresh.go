@@ -61,6 +61,9 @@ func runRefresh(cmd *cobra.Command, _ []string) (retErr error) {
 	// and, in a PR run, a PR comment.
 	rep := newFailureReporter(ctx, "refresh", pr)
 	defer rep.report(&retErr)
+	if !local {
+		rep.fallbackClient(cmd)
+	}
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runNum := flagIntOrEnv(cmd, "run-number", "GITHUB_RUN_NUMBER")
 	runAttempt, err := flagPositiveIntOrEnv(cmd, "run-attempt", "GITHUB_RUN_ATTEMPT")
@@ -77,10 +80,6 @@ func runRefresh(cmd *cobra.Command, _ []string) (retErr error) {
 	rep.actor = actor
 	if !local && (pr == 0 || repoFull == "" || token == "") {
 		return fmt.Errorf("refresh requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN); use --local to refresh every declared stack")
-	}
-
-	if !local {
-		rep.fallbackClient(cmd, token, repoFull)
 	}
 
 	rep.at(stageSetup)

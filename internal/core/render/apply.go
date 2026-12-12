@@ -187,8 +187,9 @@ func renderApply(in ApplyInput, opts renderOpts) string {
 				}
 			}
 		}
-		writeError(&b, opts.clampError(s.Error))
-		writeNext(&b, s.Next, s.Error)
+		shown := opts.clampError(s.Error)
+		writeError(&b, shown)
+		writeNext(&b, s.Next, shown)
 		if s.PlanSummary != "" && opts.includeSummary {
 			fmt.Fprintf(&b, "<details><summary>Summary (%d add, %d change, %d delete, %d replace)</summary>\n\n%s\n\n</details>\n\n",
 				s.Counts.Add, s.Counts.Change, s.Counts.Delete, s.Counts.Replace,

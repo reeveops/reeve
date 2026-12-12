@@ -100,7 +100,9 @@ func TestOneLine(t *testing.T) {
 			"shared.yaml: yaml: unmarshal errors:\n  line 6: cannot unmarshal !!str `abc` into int", 500,
 			"shared.yaml: yaml: unmarshal errors:; line 6: cannot unmarshal !!str `abc` into int"},
 		{"blank lines dropped", "\n a \n\n b \n", 500, "a; b"},
-		{"clamped by runes", "ééééé", 3, "ééé…"},
+		{"clamped by runes, ellipsis included", "ééééé", 3, "éé…"},
+		{"exactly at the limit", "abc", 3, "abc"},
+		{"limit of one", "abc", 1, "…"},
 		{"no limit", "abc", 0, "abc"},
 	}
 	for _, tt := range tests {
@@ -110,5 +112,19 @@ func TestOneLine(t *testing.T) {
 				t.Errorf("OneLine(%q, %d) = %q, want %q", tt.in, tt.max, got, tt.want)
 			}
 		})
+	}
+}
+
+// The duplicate check uses the shown error: when clamping cuts the next step
+// out of the error, the Next line is still rendered.
+func TestNextRenderedWhenClampedAway(t *testing.T) {
+	t.Parallel()
+	next := "read the engine error above, fix it and push, then retry"
+	full := strings.Repeat("x", 200) + " " + next
+	shown := renderOpts{errorBudget: 80}.clampError(full)
+	var b strings.Builder
+	writeNext(&b, next, shown)
+	if !strings.Contains(b.String(), "**Next:** "+next) {
+		t.Fatalf("Next line missing after clamp: %q", b.String())
 	}
 }

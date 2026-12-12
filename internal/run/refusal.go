@@ -37,15 +37,18 @@ const (
 
 // Next steps for run-level refusals.
 const (
-	nextApplyDefault     = "fix the error above, then comment `/reeve apply` again"
-	nextVCS              = "GitHub could not be read, so the gates fail closed; check the token's permissions, then comment `/reeve apply` again"
-	nextDiscovery        = "run `reeve stacks` locally to see the discovery error, fix it and push"
-	nextPRHead           = "the PR head moved during the run; wait for the preview of the new commit, then comment `/reeve apply`"
-	nextPreviewHistory   = "follow docs/operations.md#preview-history-recovery, or push a new commit"
-	nextBreakGlassConfig = "configure break_glass in .reeve/shared.yaml (see docs/break-glass.md), or use the normal approval path"
-	nextBreakGlassDenied = "ask an actor listed in break_glass to run it, or use the normal approval path"
-	nextAudit            = "check the audit bucket is configured and writable, then retry"
-	nextRunner           = "check the runner's temp directory is writable, then retry"
+	nextApplyDefault = "fix the error above, then comment `/reeve apply` again"
+	nextVCS          = "GitHub could not be read, so the gates fail closed; check the token's permissions, then comment `/reeve apply` again"
+	nextDiscovery    = "run `reeve stacks` locally to see the discovery error, fix it and push"
+	// NextExpectedHeadInvalid is the next step for a malformed
+	// REEVE_EXPECTED_HEAD_SHA: waiting for a new preview cannot fix it.
+	NextExpectedHeadInvalid = "set REEVE_EXPECTED_HEAD_SHA in the workflow to the full 40-character lowercase SHA it checked out, then retry"
+	nextPRHead              = "the PR head moved during the run; wait for the preview of the new commit, then comment `/reeve apply`"
+	nextPreviewHistory      = "follow docs/operations.md#preview-history-recovery, or push a new commit"
+	nextBreakGlassConfig    = "configure break_glass in .reeve/shared.yaml (see docs/break-glass.md), or use the normal approval path"
+	nextBreakGlassDenied    = "ask an actor listed in break_glass to run it, or use the normal approval path"
+	nextAudit               = "check the audit bucket is configured and writable, then retry"
+	nextRunner              = "check the runner's temp directory is writable, then retry"
 )
 
 // Stack sources for summary.StackSummary.Source.
@@ -209,7 +212,9 @@ func reportApplyRefusal(ctx context.Context, in ApplyInput, runID string, red *r
 	blocked := re != nil && re.Blocked
 	var pse *previewSnapshotLoadError
 	switch {
-	case errors.Is(err, ErrPRHeadMismatch) || errors.Is(err, ErrExpectedPRHeadInvalid):
+	case errors.Is(err, ErrExpectedPRHeadInvalid):
+		source, next, blocked = "expected_head", NextExpectedHeadInvalid, true
+	case errors.Is(err, ErrPRHeadMismatch):
 		source, next, blocked = "pr_head", nextPRHead, true
 	case errors.As(err, &pse):
 		source, next = "preview_history", nextPreviewHistory

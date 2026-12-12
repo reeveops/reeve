@@ -31,10 +31,19 @@ Its controller accepts your comments and runs a fixed demonstration within one j
 | Failed | A command or dependency errored. | Follow the **Next:** line; partial applies may need inspection. |
 | Already applied | A clean apply was recorded for this commit. | No action; use `--force` only when intentionally repeating it. |
 
-Every blocked or failed stack, and every command that stops before its
-normal comment, shows the reason and one next step in the PR comment. The
-Actions log has the same reason and next step on one structured line
-(`source`, `reason`, `next`), so you can read either one.
+Every blocked or failed stack shows the reason and one next step in the PR
+comment. The Actions log has the same reason and next step on one
+structured line (`source`, `reason`, `next`).
+
+A command that stops before its normal comment, such as on a config error,
+writes the log line and tries to post a failure comment:
+
+- The comment posts only when reeve can tell which comments are its own:
+  from `--comment-author`, `comments.author` when config loaded, or the
+  token's own account.
+- If none of these resolves, reeve refuses the write and posts nothing.
+  The reason and next step are then only in the Actions log, so check the
+  log when a command leaves no comment.
 
 A blocked apply can exit zero, while an operational error exits nonzero.
 A green Actions job alone does not prove infrastructure was deployed.

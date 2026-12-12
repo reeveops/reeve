@@ -135,7 +135,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 			msg := red.Redact(fmt.Sprintf("unknown stack %q; valid refs: %s", in.StackFilter, strings.Join(refs, ", ")))
 			next := "comment `/reeve explain <project/stack>` with one of the valid refs"
 			slog.Warn("explain refused", "op", "explain", "pr", in.PRNumber, "source", "stack_filter",
-				"reason", msg, "next", next)
+				"reason", shortReason(red, msg), "next", next)
 			// The asker is in the PR, so the answer goes to the PR: post
 			// the error as the explain comment rather than only failing
 			// the run.

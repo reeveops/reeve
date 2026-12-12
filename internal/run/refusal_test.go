@@ -273,3 +273,38 @@ func TestShortReasonKeepsAllLines(t *testing.T) {
 		t.Fatalf("reason = %q, want both lines on one line", got)
 	}
 }
+
+// A malformed expected head gets its own next step: waiting for a new
+// preview cannot fix a SHA the workflow supplied.
+func TestApplyInvalidExpectedHeadNextStep(t *testing.T) {
+	engine, fv := trigFixture()
+	store, _ := filesystem.New(t.TempDir())
+	in := trigApplyInput(t, engine, fv, "comment", "comment", store)
+	in.ExpectedHeadSHA = "abc"
+
+	var err error
+	recs := captureRecords(t, func() { _, err = Apply(context.Background(), in) })
+	if !errors.Is(err, ErrExpectedPRHeadInvalid) {
+		t.Fatalf("err = %v, want ErrExpectedPRHeadInvalid", err)
+	}
+	rec := findRecord(t, recs, "apply refused")
+	if rec["source"] != "expected_head" || rec["next"] != NextExpectedHeadInvalid {
+		t.Errorf("log source/next = %v/%v", rec["source"], rec["next"])
+	}
+}
+
+// timeline.add reports whether the comment was written, so a refusal whose
+// own entry failed to post is still reported by the deferred handler.
+func TestTimelineAddReportsDelivery(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("a", 40)
+	ok := newApplyTimeline(&boardVCS{}, nil, 7, "run-1", 1, sha, "")
+	if !ok.add(context.Background(), "⛔", "refused", "x") {
+		t.Error("add = false for a delivered comment")
+	}
+	marker := render.ApplyTimelineMarker(shortSHA(sha))
+	failing := newApplyTimeline(&boardVCS{upsertErr: map[string]error{marker: errors.New("boom")}}, nil, 7, "run-1", 1, sha, "")
+	if failing.add(context.Background(), "⛔", "refused", "x") {
+		t.Error("add = true for a failed comment write")
+	}
+}

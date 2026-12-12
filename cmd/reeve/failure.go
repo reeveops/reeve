@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -65,17 +66,26 @@ type failureReporter struct {
 }
 
 // fallbackClient lets report build a GitHub client when the command fails
-// before it has one. The command's own client needs the loaded config to
-// know which comments are reeve's; this one has none, so the comment author
-// comes from --comment-author or the token. If neither resolves, the
-// client refuses the upsert and only the log line is written.
-func (r *failureReporter) fallbackClient(cmd *cobra.Command, token, repoFull string) {
+// before it has one. It reads --repo and --token when report runs, so a
+// failure in input validation is covered too. The comment author comes from
+// --comment-author, comments.author when config loaded (r.shared), or the
+// token. If none resolves, the client refuses the upsert and only the log
+// line is written.
+func (r *failureReporter) fallbackClient(cmd *cobra.Command) {
 	r.fallback = func() (failurePoster, error) {
+		repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
+		token := flagStringOrEnv(cmd, "token", "GITHUB_TOKEN")
+		if token == "" {
+			token = os.Getenv("REEVE_GITHUB_TOKEN")
+		}
+		if token == "" {
+			return nil, errors.New("no GitHub token (--token or $GITHUB_TOKEN)")
+		}
 		parts := strings.SplitN(repoFull, "/", 2)
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 			return nil, fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
 		}
-		client, err := gh.New(r.ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, nil)...)
+		client, err := gh.New(r.ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, r.shared)...)
 		if err != nil {
 			return nil, err
 		}
@@ -102,8 +112,10 @@ func (r *failureReporter) report(errp *error) {
 	err := *errp
 	red := run.BuildRedactor(r.shared)
 	source, next := r.stage, stageNext[r.stage]
+	blocked := false
 	var re *run.RefusalError
 	if errors.As(err, &re) {
+		blocked = re.Blocked
 		if re.Source != "" {
 			source = re.Source
 		}
@@ -111,8 +123,11 @@ func (r *failureReporter) report(errp *error) {
 			next = re.Next
 		}
 	}
-	if errors.Is(err, run.ErrPRHeadMismatch) || errors.Is(err, run.ErrExpectedPRHeadInvalid) {
-		source, next = "pr_head", "the PR head moved during the run; wait for the preview of the new commit, then retry"
+	switch {
+	case errors.Is(err, run.ErrExpectedPRHeadInvalid):
+		source, next, blocked = "expected_head", run.NextExpectedHeadInvalid, true
+	case errors.Is(err, run.ErrPRHeadMismatch):
+		source, next, blocked = "pr_head", "the PR head moved during the run; wait for the preview of the new commit, then retry", true
 	}
 	reason := render.OneLine(red.Redact(err.Error()), render.MaxReasonLen)
 	next = red.Redact(next)
@@ -120,7 +135,13 @@ func (r *failureReporter) report(errp *error) {
 	if r.actor != "" {
 		attrs = append(attrs, "actor", red.Redact(r.actor))
 	}
-	slog.Error(r.op+" failed", attrs...)
+	// A refusal (policy stopped the run) logs at Warn; an operational
+	// failure logs at Error.
+	if blocked {
+		slog.Warn(r.op+" refused", attrs...)
+	} else {
+		slog.Error(r.op+" failed", attrs...)
+	}
 	if r.pr <= 0 {
 		return
 	}

@@ -59,14 +59,21 @@ func TestFailureReporterWritesBothSinks(t *testing.T) {
 		err      error
 		wantSrc  string
 		wantNext string
+		wantMsg  string
+		wantLvl  string
 	}{
-		{"config", stageConfig, fmt.Errorf("load config: bad key\nmore"), stageConfig, stageNext[stageConfig]},
-		{"vcs with token in error", stageVCS, fmt.Errorf("get pr: 401 for token %s", secret), stageVCS, stageNext[stageVCS]},
+		{"config", stageConfig, fmt.Errorf("load config: bad key\nmore"), stageConfig, stageNext[stageConfig], "ready failed", "ERROR"},
+		{"vcs with token in error", stageVCS, fmt.Errorf("get pr: 401 for token %s", secret), stageVCS, stageNext[stageVCS], "ready failed", "ERROR"},
 		{"refusal carries its own next", stageRun,
 			&run.RefusalError{Source: "not_draft_pr", Next: "mark the PR ready", Err: errors.New("PR is in draft")},
-			"not_draft_pr", "mark the PR ready"},
+			"not_draft_pr", "mark the PR ready", "ready failed", "ERROR"},
+		{"blocked refusal logs at warn", stageRun,
+			&run.RefusalError{Source: "not_draft_pr", Next: "mark the PR ready", Blocked: true, Err: errors.New("PR is in draft")},
+			"not_draft_pr", "mark the PR ready", "ready refused", "WARN"},
 		{"pr head moved", stageRun, fmt.Errorf("wrap: %w", run.ErrPRHeadMismatch), "pr_head",
-			"the PR head moved during the run; wait for the preview of the new commit, then retry"},
+			"the PR head moved during the run; wait for the preview of the new commit, then retry", "ready refused", "WARN"},
+		{"invalid expected head", stageRun, fmt.Errorf("wrap: %w", run.ErrExpectedPRHeadInvalid), "expected_head",
+			run.NextExpectedHeadInvalid, "ready refused", "WARN"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,7 +89,7 @@ func TestFailureReporterWritesBothSinks(t *testing.T) {
 				t.Fatalf("log records = %v, want 1", recs)
 			}
 			rec := recs[0]
-			if rec["msg"] != "ready failed" || rec["level"] != "ERROR" {
+			if rec["msg"] != tt.wantMsg || rec["level"] != tt.wantLvl {
 				t.Errorf("record msg/level = %v/%v", rec["msg"], rec["level"])
 			}
 			if rec["source"] != tt.wantSrc || rec["next"] != tt.wantNext || rec["pr"] != float64(42) {

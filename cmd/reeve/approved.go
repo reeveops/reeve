@@ -40,6 +40,7 @@ func runApproved(cmd *cobra.Command, _ []string) (retErr error) {
 	// and next step.
 	rep := newFailureReporter(ctx, "approved", pr)
 	defer rep.report(&retErr)
+	rep.fallbackClient(cmd)
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runURL := flagStringOrEnv(cmd, "run-url", "")
 	repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
@@ -57,7 +58,6 @@ func runApproved(cmd *cobra.Command, _ []string) (retErr error) {
 	if repoFull == "" || token == "" {
 		return fmt.Errorf("approved requires --repo (or $GITHUB_REPOSITORY) and --token (or $GITHUB_TOKEN)")
 	}
-	rep.fallbackClient(cmd, token, repoFull)
 
 	parts := strings.SplitN(repoFull, "/", 2)
 	if len(parts) != 2 {

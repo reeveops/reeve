@@ -92,6 +92,9 @@ func runPreview(cmd *cobra.Command, _ []string) (retErr error) {
 	// and, in a PR run, a PR comment.
 	rep := newFailureReporter(ctx, "preview", flagInt(cmd, "pr"))
 	defer rep.report(&retErr)
+	if !local {
+		rep.fallbackClient(cmd)
+	}
 	localAuth, _ := cmd.Flags().GetStringSlice("local-auth")
 	if len(localAuth) > 0 && !local {
 		return fmt.Errorf("--local-auth only applies to --local runs")
@@ -112,9 +115,6 @@ func runPreview(cmd *cobra.Command, _ []string) (retErr error) {
 	token := flagStringOrEnv(cmd, "token", "GITHUB_TOKEN")
 	if token == "" {
 		token = os.Getenv("REEVE_GITHUB_TOKEN")
-	}
-	if !local {
-		rep.fallbackClient(cmd, token, repoFull)
 	}
 
 	rep.at(stageSetup)

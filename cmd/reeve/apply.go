@@ -56,6 +56,7 @@ func runApply(cmd *cobra.Command, _ []string) (retErr error) {
 	// run.Apply reports its own.
 	rep := newFailureReporter(ctx, "apply", pr)
 	defer rep.report(&retErr)
+	rep.fallbackClient(cmd)
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runNum := flagIntOrEnv(cmd, "run-number", "GITHUB_RUN_NUMBER")
 	runAttempt, err := flagPositiveIntOrEnv(cmd, "run-attempt", "GITHUB_RUN_ATTEMPT")
@@ -75,7 +76,6 @@ func runApply(cmd *cobra.Command, _ []string) (retErr error) {
 	if pr == 0 || repoFull == "" || token == "" {
 		return fmt.Errorf("apply requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN)")
 	}
-	rep.fallbackClient(cmd, token, repoFull)
 
 	rep.at(stageSetup)
 	env, err := loadRunEnv(cmd)

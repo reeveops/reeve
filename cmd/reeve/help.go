@@ -34,6 +34,7 @@ func runHelp(cmd *cobra.Command, _ []string) (retErr error) {
 	// and next step.
 	rep := newFailureReporter(ctx, "help", pr)
 	defer rep.report(&retErr)
+	rep.fallbackClient(cmd)
 	repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
 	token := flagStringOrEnv(cmd, "token", "GITHUB_TOKEN")
 	if token == "" {
@@ -49,7 +50,6 @@ func runHelp(cmd *cobra.Command, _ []string) (retErr error) {
 	if repoFull == "" || token == "" {
 		return fmt.Errorf("help requires --repo (or $GITHUB_REPOSITORY) and --token (or $GITHUB_TOKEN)")
 	}
-	rep.fallbackClient(cmd, token, repoFull)
 
 	rep.at(stageConfig)
 

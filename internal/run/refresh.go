@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -146,7 +147,7 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 				fmt.Errorf("PR #%d is in draft - convert to ready for review before refreshing state", in.PRNumber))
 		}
 		if pr.IsFork && !forkOptIn {
-			return nil, refuseBlocked(string(preconditions.GateFork), preconditions.NextStep(preconditions.GateFork),
+			return nil, refuseBlocked(string(preconditions.GateFork), "a maintainer comments `/reeve refresh` on a same-repo branch, or opts in per docs/auth.md#fork-pr-policy",
 				fmt.Errorf("PR #%d is from a fork - refresh writes engine state and is denied by default; see docs/auth.md#fork-pr-policy", in.PRNumber))
 		}
 		if !in.All {
@@ -229,6 +230,10 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			ss.Gates = []summary.GateTrace{{Gate: "not_in_freeze", Outcome: "fail", Reason: blockReason}}
 			ss.Source = sourceFreeze
 			ss.Next = "wait for the freeze window to end, then comment `/reeve refresh`"
+			if ferr != nil {
+				// Waiting cannot clear a window that does not evaluate.
+				ss.Next = "fix the freeze window in the config (`reeve lint` checks it), then comment `/reeve refresh`"
+			}
 			anyBlocked = true
 			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
@@ -241,6 +246,17 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			lock, ok, lerr := in.Locks.TryAcquire(ctx, s.Project, s.Name, corelocks.Holder{
 				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor,
 			}, ttl)
+			if errors.Is(lerr, corelocks.ErrHeldBySamePR) {
+				// The store answered: another run of this PR holds the lock.
+				// That is contention, not a storage failure, so it gets lock
+				// guidance; the stack still fails, as before.
+				failStack(&ss, redactor, sourceLock, fmt.Sprintf(
+					"another run of PR #%d holds the lock on %s; refresh rewrites state and must not race it", in.PRNumber, s.Ref()),
+					"wait for the other run of this PR to finish, then comment `/reeve refresh`")
+				anyFailed = true
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
+				continue
+			}
 			if lerr != nil {
 				// The backend error can quote configuration (endpoints, bucket
 				// paths, credentials); it reaches the PR comment and the CI log,

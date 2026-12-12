@@ -177,8 +177,9 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 
 	// Run-level refusals (the run stops before any stack result exists)
 	// write one CI log line and one PR comment entry with the reason and
-	// next step. A refusal that already put its own entry on the timeline
-	// sets refusalCommented so it is not posted twice. Deferred after the
+	// next step. A refusal whose own timeline entry was delivered sets
+	// refusalCommented so it is not posted twice; a failed write leaves it
+	// false and the deferred reporter posts on a terminal context. Deferred after the
 	// redactor install, so it runs while the redactor is still installed.
 	var timeline *applyTimeline
 	refusalCommented := false
@@ -481,15 +482,15 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			AuthorizingPathsTouched: bgTouched,
 		})
 		if bgErr != nil {
-			timeline.add(ctx, "⛔", "break-glass refused", redactor.Redact(bgErr.Error())+" — next: "+nextBreakGlassConfig)
-			refusalCommented = true
+			// Only a delivered entry suppresses the deferred reporter.
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", redactor.Redact(bgErr.Error())+" — next: "+nextBreakGlassConfig)
 			outcome = "blocked"
 			return nil, refuseBlocked("break_glass", nextBreakGlassConfig, fmt.Errorf("break-glass authorization: %w", bgErr))
 		}
 		if !dec.Authorized {
 			detail := fmt.Sprintf("actor %s is not authorized: %s", in.Actor, strings.Join(dec.Trace, "; "))
-			timeline.add(ctx, "⛔", "break-glass denied", redactor.Redact(detail)+" — next: "+nextBreakGlassDenied)
-			refusalCommented = true
+			// Only a delivered entry suppresses the deferred reporter.
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass denied", redactor.Redact(detail)+" — next: "+nextBreakGlassDenied)
 			outcome = "blocked"
 			return nil, refuseBlocked("break_glass", nextBreakGlassDenied, fmt.Errorf("break-glass denied: %s", detail))
 		}
@@ -541,8 +542,8 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			},
 		}
 		if err := in.AuditWriter.Write(ctx, intent); err != nil && !errors.Is(err, blob.ErrPreconditionFailed) {
-			timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply — next: "+nextAudit)
-			refusalCommented = true
+			// Only a delivered entry suppresses the deferred reporter.
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply — next: "+nextAudit)
 			return nil, refuse("audit", nextAudit, fmt.Errorf("break-glass intent audit write failed; refusing to apply: %w", err))
 		}
 
