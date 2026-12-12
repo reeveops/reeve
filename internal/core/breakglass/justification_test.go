@@ -24,6 +24,7 @@ func TestCheckJustification(t *testing.T) {
 		{name: "surrounding whitespace is not counted", policy: def, justification: "   hotfix   ", wantRule: RuleMinLength, wantLength: 6},
 		{name: "below the default is refused", policy: def, justification: "asap", wantRule: RuleMinLength, wantLength: 4},
 		{name: "length counts characters, not bytes", policy: def, justification: "сервер упал", wantRule: ""},
+		{name: "short multi-byte reason is refused by characters", policy: def, justification: "сервер", wantRule: RuleMinLength, wantLength: 6},
 		{name: "empty is refused", policy: def, justification: "", wantRule: RuleEmpty},
 		{name: "whitespace-only is refused", policy: def, justification: " \t\n ", wantRule: RuleEmpty},
 		{name: "length 0 disables the length check", policy: JustificationPolicy{}, justification: "x"},

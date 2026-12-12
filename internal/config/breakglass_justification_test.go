@@ -15,6 +15,7 @@ func TestBreakGlassJustificationConfig(t *testing.T) {
 		name       string
 		block      string // YAML under break_glass.justification ("" = key absent)
 		wantErr    error
+		wantAnyErr bool // an error with no sentinel (strict unknown key)
 		wantMin    *int
 		wantDef    bool
 		wantPhrase []string
@@ -28,6 +29,9 @@ func TestBreakGlassJustificationConfig(t *testing.T) {
 		{name: "empty banned list means nothing banned", block: "banned: []", wantPhrase: []string{}},
 		{name: "unknown banned scalar is rejected", block: "banned: strict", wantErr: schemas.ErrInvalidBannedForm},
 		{name: "banned map is rejected", block: "banned: {fix: true}", wantErr: schemas.ErrInvalidBannedForm},
+		{name: "explicit null banned is rejected", block: "banned: null", wantErr: schemas.ErrInvalidBannedForm},
+		{name: "bare banned key is rejected", block: "banned:", wantErr: schemas.ErrInvalidBannedForm},
+		{name: "unknown justification key is rejected", block: "min_lenght: 5", wantAnyErr: true},
 		{name: "punctuation-only phrase is rejected", block: `banned: ["..."]`, wantErr: ErrInvalidBreakGlassJustification},
 	}
 	for _, tc := range cases {
@@ -47,6 +51,12 @@ break_glass:
 			cfg, err := Load(root)
 			if err == nil {
 				err = cfg.Validate()
+			}
+			if tc.wantAnyErr {
+				if err == nil {
+					t.Fatal("want an error, got nil")
+				}
+				return
 			}
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {

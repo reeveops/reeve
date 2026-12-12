@@ -164,6 +164,39 @@ func TestBreakGlassJustificationRefusalIsRedacted(t *testing.T) {
 	}
 }
 
+// A banned phrase is quoted with %q, which turns a newline into a literal
+// \n. The phrase must be redacted before it is quoted, or a secret split by
+// a newline slips past the redactor's patterns.
+func TestBreakGlassJustificationBannedPhraseWithNewlineIsRedacted(t *testing.T) {
+	buf := captureLog(t)
+	engine, fv := newBGFixture()
+	store, _ := filesystem.New(t.TempDir())
+	secret := strings.Repeat("Q", 40)
+	phrase := "aws_secret_access_key=\n" + secret
+	in := bgApplyInput(t, engine, fv, bgShared(&schemas.BreakGlassYAML{
+		Authorized: schemas.BreakGlassAuthorized{Anyone: true},
+		Justification: schemas.BreakGlassJustificationYAML{
+			Banned: schemas.BannedJustifications{Phrases: []string{phrase}},
+		},
+	}), store)
+	in.BreakGlass = &BreakGlassRequest{Justification: phrase}
+
+	_, err := Apply(context.Background(), in)
+	var jerr *breakglass.JustificationError
+	if !errors.As(err, &jerr) || jerr.Rule != breakglass.RuleBanned {
+		t.Fatalf("want banned refusal, got %v", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("secret leaked into the returned error: %v", err)
+	}
+	if strings.Contains(buf.String(), secret) {
+		t.Fatalf("secret leaked into the log:\n%s", buf.String())
+	}
+	if len(fv.posted) != 1 || strings.Contains(fv.posted[0], secret) {
+		t.Fatalf("secret leaked into the comment: %v", fv.posted)
+	}
+}
+
 func TestBreakGlassJustificationRefusalSurvivesCommentFailure(t *testing.T) {
 	buf := captureLog(t)
 	engine, fv := newBGFixture()

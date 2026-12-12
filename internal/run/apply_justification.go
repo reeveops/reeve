@@ -36,11 +36,17 @@ func checkBreakGlassJustification(ctx context.Context, in ApplyInput, r *redact.
 	if err == nil {
 		return nil
 	}
-	refused := fmt.Errorf("break-glass refused: %w", err)
 	var jerr *breakglass.JustificationError
 	if !errors.As(err, &jerr) {
-		return refuseBlocked("break_glass", nextJustification, refused)
+		return refuseBlocked("break_glass", nextJustification, fmt.Errorf("break-glass refused: %w", err))
 	}
+	// Redact the phrase before Error() quotes it: %q escapes a newline to a
+	// literal \n, which would hide a secret from the redactor's patterns.
+	// The sanitized copy is also what any later reporter sees.
+	sanitized := *jerr
+	sanitized.Phrase = r.Redact(jerr.Phrase)
+	jerr = &sanitized
+	refused := fmt.Errorf("break-glass refused: %w", jerr)
 	reason := r.Redact(jerr.Error())
 	slog.Warn("break-glass refused",
 		"op", "apply",
@@ -48,7 +54,7 @@ func checkBreakGlassJustification(ctx context.Context, in ApplyInput, r *redact.
 		"rule", jerr.Rule,
 		"min_length", jerr.MinLength,
 		"length", jerr.Length,
-		"banned_phrase", r.Redact(jerr.Phrase),
+		"banned_phrase", jerr.Phrase,
 		"justification", r.Redact(in.BreakGlass.Justification),
 		"actor", r.Redact(in.Actor),
 		"pr", in.PRNumber,
