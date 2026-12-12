@@ -311,10 +311,10 @@ Semantics (fail closed):
 - A named field must exist as a string in the JSON secret. A missing or
   non-string field is a hard error naming the field — never a silent
   fallback to the whole secret.
-- Every exported value is registered with the central redactor, so a
-  secret that leaks into engine output is scrubbed from logs and PR
-  comments. Secret-manager providers list no public keys, so nothing they
-  export is left readable.
+- A secret-manager provider registers every value it exports with the
+  central redactor. The redactor scrubs a leaked secret from engine output
+  in logs and PR comments. Secret-manager providers list no public
+  keys, so nothing they export is left readable.
 
 ### AWS Secrets Manager
 
@@ -510,11 +510,12 @@ risks:
    providers, and plugins it executes. Any of them could include the value
    in stdout, stderr, an error, or a generated artifact.
 
-Reeve mitigates the second risk by registering every mapped credential
-value with its central redactor. If an engine prints the exact value,
-Reeve replaces it with `[redacted]` before the output reaches PR comments,
-audit logs, run artifacts, telemetry, or the job log. Preview, apply,
-refresh, and drift each install their run redactor on the log handler. This is why credentials should
+Reeve mitigates the second risk by registering every value that
+`env_passthrough` exports with its central redactor. If an engine prints
+the exact value, Reeve replaces it with `[redacted]`. The replacement
+happens before the output reaches PR comments, audit logs, run artifacts,
+telemetry, or the job log. Preview, apply, refresh, and drift each install
+their run redactor on the log handler. This is why credentials must
 cross the auth-provider boundary instead of being inherited ambiently:
 Reeve can contain the environment and knows which literal values must be
 treated as secrets.

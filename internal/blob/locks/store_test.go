@@ -488,3 +488,31 @@ type failingCASStore struct {
 func (f *failingCASStore) PutIfMatch(ctx context.Context, key string, r io.Reader, ifMatch string) (*blob.Metadata, error) {
 	return nil, errors.New("conditional write unavailable: simulated CAS outage")
 }
+
+// TestTryAcquireQueuedPRRerunKeepsPlace pins the re-run of a queued PR: it
+// is reported as queued, keeps its place, and adds no second entry.
+func TestTryAcquireQueuedPRRerunKeepsPlace(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)
+	s := newStore(t, now)
+
+	for _, h := range []corelocks.Holder{{PR: 1, RunID: "r1"}, {PR: 2, RunID: "r2"}, {PR: 3, RunID: "r3"}} {
+		if _, _, err := s.TryAcquire(ctx, "api", "prod", h, time.Hour); err != nil {
+			t.Fatalf("seed PR %d: %v", h.PR, err)
+		}
+	}
+
+	l, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 2, RunID: "r2-rerun"}, time.Hour)
+	if err != nil {
+		t.Fatalf("re-run of a queued PR must not error: %v", err)
+	}
+	if ok {
+		t.Fatal("re-run of a queued PR must not acquire")
+	}
+	if l.Holder == nil || l.Holder.PR != 1 {
+		t.Fatalf("holder changed: %+v", l.Holder)
+	}
+	if len(l.Queue) != 2 || l.Queue[0].PR != 2 || l.Queue[1].PR != 3 {
+		t.Fatalf("queue = %+v, want PR 2 then PR 3", l.Queue)
+	}
+}

@@ -163,7 +163,16 @@ Required checks: no qualifying check runs found on <sha>. Zero checks is not tre
 
 Upgrading: earlier releases counted zero checks as green.
 A repository where reeve is the only check now needs `allow_zero_checks: true` in `shared.yaml`.
-Like every `.reeve` setting today, this key is read from the PR head, so a PR can change it; review `.reeve/` changes with CODEOWNERS.
+The PR head can edit this key, so reeve uses it only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
+On a PR that changes reeve config, reeve ignores the key and the refusal starts with this line:
+
+```text
+preconditions.allow_zero_checks was not used because this PR changes .reeve/shared.yaml. Merge the config change in its own PR first, or pass --allow-zero-checks in the workflow.
+```
+
+A PR that lists 3000 or more files can hide a config change past the limit of GitHub's PR files API.
+On such a PR, reeve also ignores the key and says why.
+`--allow-zero-checks` comes from the workflow file and applies on every PR.
 
 ### `apply.trigger`
 
@@ -236,7 +245,7 @@ reeve updates only marker comments written by its own login, so another account'
 The login resolves in this order:
 
 1. `--comment-author`. The workflow sets it, so reeve uses it as-is.
-2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. If reeve cannot list the PR's changed files, it also skips the value.
+2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. Reeve also skips it when the file list fails or reaches GitHub's 3000-file limit.
 3. `github-actions[bot]` when the action runs with the default `github.token` (the action sets `REEVE_TOKEN_IS_DEFAULT=true`).
 4. The login returned by the GitHub `/user` API for the token.
 
