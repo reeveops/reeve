@@ -202,3 +202,19 @@ func TestFailureReporterClearsOnSuccess(t *testing.T) {
 		t.Fatalf("failed run deleted comments: %v", c2.prefixes)
 	}
 }
+
+// A refusal the run already logged is not logged again; the comment is
+// still posted.
+func TestFailureReporterLoggedRefusalPostsOnly(t *testing.T) {
+	poster := &fakeFailurePoster{}
+	rep := newFailureReporter(context.Background(), "explain", 42)
+	rep.poster = poster
+	err := error(&run.RefusalError{Source: "stack_filter", Next: "pick a valid ref", Blocked: true, Logged: true, Err: errors.New("unknown stack")})
+	recs := captureJSON(t, func() { rep.report(&err) })
+	if len(recs) != 0 {
+		t.Fatalf("log records = %v, want none", recs)
+	}
+	if len(poster.bodies) != 1 {
+		t.Fatalf("comments posted = %d, want 1", len(poster.bodies))
+	}
+}

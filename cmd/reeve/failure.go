@@ -124,10 +124,10 @@ func (r *failureReporter) report(errp *error) {
 	err := *errp
 	red := run.BuildRedactor(r.shared)
 	source, next := r.stage, stageNext[r.stage]
-	blocked := false
+	blocked, logged := false, false
 	var re *run.RefusalError
 	if errors.As(err, &re) {
-		blocked = re.Blocked
+		blocked, logged = re.Blocked, re.Logged
 		if re.Source != "" {
 			source = re.Source
 		}
@@ -149,9 +149,12 @@ func (r *failureReporter) report(errp *error) {
 	}
 	// A refusal (policy stopped the run) logs at Warn; an operational
 	// failure logs at Error.
-	if blocked {
+	switch {
+	case logged:
+		// The run already logged this refusal; post the comment only.
+	case blocked:
 		slog.Warn(r.op+" refused", attrs...)
-	} else {
+	default:
 		slog.Error(r.op+" failed", attrs...)
 	}
 	if r.pr <= 0 {

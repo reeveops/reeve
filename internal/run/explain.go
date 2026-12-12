@@ -148,7 +148,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 					commented = true
 				}
 			}
-			return nil, &RefusalError{Source: "stack_filter", Next: next, Blocked: true, Reported: commented,
+			return nil, &RefusalError{Source: "stack_filter", Next: next, Blocked: true, Reported: commented, Logged: true,
 				Err: fmt.Errorf("%s", msg)}
 		}
 		target = picked

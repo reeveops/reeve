@@ -162,7 +162,10 @@ type RefusalError struct {
 	// Reported means the refusing code already wrote both the CI log line
 	// and the PR comment; Apply's deferred reporter then writes nothing.
 	Reported bool
-	Err      error
+	// Logged means the refusing code already wrote the CI log line but not
+	// the PR comment; a command reporter then posts only the comment.
+	Logged bool
+	Err    error
 }
 
 func (e *RefusalError) Error() string { return e.Err.Error() }
