@@ -79,20 +79,8 @@ func runRefresh(cmd *cobra.Command, _ []string) (retErr error) {
 		return fmt.Errorf("refresh requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN); use --local to refresh every declared stack")
 	}
 
-	// The client comes before config so a config error can still be
-	// reported on the PR.
-	var client *gh.Client
 	if !local {
-		parts := strings.SplitN(repoFull, "/", 2)
-		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
-		}
-		rep.at(stageVCS)
-		client, err = gh.New(ctx, token, parts[0], parts[1])
-		if err != nil {
-			return err
-		}
-		rep.poster = client
+		rep.fallbackClient(cmd, token, repoFull)
 	}
 
 	rep.at(stageSetup)
@@ -131,8 +119,18 @@ func runRefresh(cmd *cobra.Command, _ []string) (retErr error) {
 		Local:           local,
 	}
 
-	if client != nil {
+	if !local {
+		rep.at(stageVCS)
+		parts := strings.SplitN(repoFull, "/", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
+		}
+		client, cerr := gh.New(ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
+		if cerr != nil {
+			return cerr
+		}
 		in.VCS = client
+		rep.poster = client
 	}
 
 	rep.at(stageRun)

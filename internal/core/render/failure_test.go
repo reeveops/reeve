@@ -69,3 +69,20 @@ func TestPreviewGolden_NextStep(t *testing.T) {
 	}
 	assertGolden(t, "preview_error_next.md", Preview(in))
 }
+
+// A next step the error already states is not repeated on its own line.
+func TestNextNotRepeatedWhenInError(t *testing.T) {
+	t.Parallel()
+	next := "Run `/reeve preview` to see the current state before re-applying."
+	got := Apply(ApplyInput{RunNumber: 1, CommitSHA: "deadbee", Stacks: []summary.StackSummary{{
+		Project: "api", Stack: "prod", Env: "prod", Status: summary.StatusError,
+		Error: "Apply aborted on api/prod: lock lost. " + next,
+		Next:  next,
+	}}})
+	if strings.Contains(got, "**Next:**") {
+		t.Fatalf("next step repeated:\n%s", got)
+	}
+	if !strings.Contains(got, next) {
+		t.Fatalf("next step missing:\n%s", got)
+	}
+}

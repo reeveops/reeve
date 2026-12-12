@@ -116,6 +116,11 @@ func (r ApprovalRuleYAML) ResolvedApprovalBinding() string {
 type PreconditionsYAML struct {
 	RequireUpToDate      *bool `yaml:"require_up_to_date,omitempty"`
 	RequireChecksPassing *bool `yaml:"require_checks_passing,omitempty"`
+	// AllowZeroChecks treats a commit with no check runs AND no statuses as
+	// passing the required-checks gate. Default (unset/false) is a denial:
+	// zero observed checks is not passing evidence. Opt in for repositories
+	// where reeve is the only check.
+	AllowZeroChecks *bool `yaml:"allow_zero_checks,omitempty"`
 	// PreviewFreshness bounds how old the plan behind an apply may be, as a
 	// Go duration ("4h", "45m"). Omitted means DefaultPreviewFreshness;
 	// "0" disables the gate deliberately.
@@ -249,6 +254,13 @@ type CommentsConfig struct {
 	Style             string         `yaml:"style"`      // replace (default) | append | section
 	StackView         string         `yaml:"stack_view"` // all (default) | changed — whether to list no-op stacks in the table
 	Overflow          OverflowConfig `yaml:"overflow"`
+	// Author is the login the API token writes comments as (e.g.
+	// `reeve-bot[bot]` for a GitHub App installation token). It bypasses
+	// /user identity resolution, which is unavailable on some GHES
+	// configurations; the match-author rule for marker comments uses it.
+	// Empty resolves the identity through the API and refuses the comment
+	// write if that fails (never guesses).
+	Author string `yaml:"author,omitempty"`
 }
 
 // OverflowConfig controls what happens when a board exceeds GitHub's comment

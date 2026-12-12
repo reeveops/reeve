@@ -69,16 +69,17 @@ comments:
   show_gates: true
   style: replace                   # replace (default) | append | section
   stack_view: all                  # all (default) | changed
+  author: ""                       # login reeve writes comments as; empty resolves it (see "comments.author")
 
 retention:
   max_age: 720h                    # default 720h (1 month); 0 disables pruning
 
 locking:
-  ttl: 4h                          # default 4h; also bounds the lease of holders promoted from the queue
+  ttl: 4h                          # default 4h; lease for queued/promoted holds. A started apply's hold never expires.
   queue: fifo                      # v1: fifo (only option)
   admin_override:                  # gates force-unlock (locks unlock without --pr);
-    allowed: ["@org/sre-leads"]    # PR-scoped removal (--pr / "/reeve unlock") is
-    requires_reason: true          # self-service and not gated here
+    allowed: ["@alice", "@bob"]    # GitHub logins. Empty or unset denies everyone.
+    requires_reason: true          # PR-scoped removal (--pr / "/reeve unlock") is not gated here
 
 # Locks require a bucket that ENFORCES conditional writes (If-Match /
 # If-None-Match). Real S3, GCS, Azure Blob, current MinIO/R2, and the
@@ -146,12 +147,32 @@ apply:
 | Field | When omitted | Meaning |
 | --- | --- | --- |
 | `require_up_to_date` | `false` | Block an apply whose PR head is behind its base; leave off for merge-triggered apply. |
-| `require_checks_passing` | `false` | Require the relevant GitHub checks to pass. |
+| `require_checks_passing` | `false` | Require the relevant GitHub checks to pass. A commit with zero check runs and zero statuses fails. |
+| `allow_zero_checks` | `false` | Treat zero check runs and zero statuses as passing. `--allow-zero-checks` on `reeve apply` and `reeve explain` sets it for one run. |
 | `preview_freshness` | `4h` | Maximum preview age; the literal `"0"` disables the age limit. |
 | `preview_max_commits_behind` | `0` | When positive, permit this many commits behind as a warning in the up-to-date gate. |
 
 `reeve init` writes stricter explicit values than the omitted-field defaults: both boolean checks on and a `2h` freshness window.
 `reeve lint` warns about omitted boolean gates; see [PR workflow](pull-requests.md) for how gates interact.
+
+With `require_checks_passing: true`, a commit with no checks is refused:
+
+```text
+Required checks: no qualifying check runs found on <sha>. Zero checks is not treated as passing. Wait for CI, or set preconditions.allow_zero_checks in shared.yaml if this repo has no other checks.
+```
+
+Upgrading: earlier releases counted zero checks as green.
+A repository where reeve is the only check now needs `allow_zero_checks: true` in `shared.yaml`.
+The PR head can edit this key, so reeve uses it only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file.
+On a PR that changes reeve config, reeve ignores the key and the refusal starts with this line:
+
+```text
+preconditions.allow_zero_checks was not used because this PR changes .reeve/shared.yaml. Merge the config change in its own PR first, or pass --allow-zero-checks in the workflow.
+```
+
+A PR that lists 3000 or more files can hide a config change past the limit of GitHub's PR files API.
+On such a PR, reeve also ignores the key and says why.
+`--allow-zero-checks` comes from the workflow file and applies on every PR.
 
 ### `apply.trigger`
 
@@ -218,6 +239,20 @@ are left in place.
 > Convert to ready for review first. When a draft PR becomes ready, reeve runs `/reeve ready`
 > automatically, notifying for approval if a plan has already succeeded.
 
+### `comments.author`
+
+reeve updates only marker comments written by its own login, so another account's comment is never overwritten.
+The login resolves in this order:
+
+1. `--comment-author`. The workflow sets it, so reeve uses it as-is.
+2. `comments.author`, only on a PR that changes no `.reeve/*.yaml` or `.reeve/*.yml` file. A PR that edits its own config can name another account. Reeve skips the value for that PR and logs `comments.author not used`. Reeve also skips it when the file list fails or reaches GitHub's 3000-file limit.
+3. `github-actions[bot]` when the action runs with the default `github.token` (the action sets `REEVE_TOKEN_IS_DEFAULT=true`).
+4. The login returned by the GitHub `/user` API for the token.
+
+If none resolves, reeve refuses to write comments with `comment write refused: the authenticated comment author could not be determined (set comments.author or --comment-author)`.
+Set `comments.author` when you use a custom token whose `/user` call fails, such as some GitHub App installation tokens. Use the App's bot login, for example `my-app[bot]`.
+To keep the login fixed on PRs that change `.reeve` config, pass `--comment-author` from the workflow instead.
+
 ### `comments.overflow`
 
 What happens when a board exceeds GitHub's 65,536-char comment limit.
@@ -270,6 +305,7 @@ Every `comments` setting has a CLI flag that overrides the config for one run:
 | `--comment-overflow` | `comments.overflow.mode` |
 | `--comment-overflow-split` | `comments.overflow.split` |
 | `--comment-overflow-max-parts` | `comments.overflow.max_parts` |
+| `--comment-author` | `comments.author` |
 
 A flag only takes effect when given, so leaving one off never overwrites your
 config. An unrecognized value is rejected by name rather than falling back to

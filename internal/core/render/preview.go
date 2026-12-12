@@ -303,7 +303,7 @@ func writeSections(b *strings.Builder, in PreviewInput, opts renderOpts) {
 			fmt.Fprintf(b, "  Queued behind #%d.\n\n", s.BlockedBy)
 		}
 		writeError(b, opts.clampError(s.Error))
-		writeNext(b, s.Next)
+		writeNext(b, s.Next, s.Error)
 		if len(s.RequiredApprovers) > 0 {
 			fmt.Fprintf(b, "👥 **Required approvers:** %s\n\n", strings.Join(s.RequiredApprovers, ", "))
 		}
@@ -383,10 +383,12 @@ func overallIcon(ss []summary.StackSummary) string {
 // multi-line goes in a fenced block, because engine diagnostics are the part
 // an operator acts on and folding them into one markdown line either breaks
 // the layout or loses everything after the first newline.
-// writeNext renders the one next step for a blocked or failed stack.
-func writeNext(b *strings.Builder, next string) {
+// writeNext renders the one next step for a blocked or failed stack. A next
+// step the error text already states (lock messages end with theirs) is not
+// repeated.
+func writeNext(b *strings.Builder, next, errText string) {
 	next = strings.TrimSpace(next)
-	if next == "" {
+	if next == "" || strings.Contains(errText, next) {
 		return
 	}
 	fmt.Fprintf(b, "  **Next:** %s\n\n", next)

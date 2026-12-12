@@ -132,6 +132,25 @@ func TestApplyStateAuthFailureWritesLogAndComment(t *testing.T) {
 	}
 }
 
+// A blocked stack whose error carries a note (the lock-queue removal) still
+// logs the gate reason as the reason, with the note as detail.
+func TestReportStackBlockedKeepsGateReason(t *testing.T) {
+	red := BuildRedactor(nil)
+	ss := summary.StackSummary{
+		Project: "api", Stack: "prod", Status: summary.StatusBlocked,
+		Error: "Removed from the lock queue for api/prod; re-run `/reeve apply` once the gates pass.",
+		Gates: []summary.GateTrace{{Gate: "approvals", Outcome: "fail", Reason: "approvals not satisfied"}},
+	}
+	recs := captureRecords(t, func() { reportStack("apply", ss, 7, "", red) })
+	rec := findRecord(t, recs, "apply blocked")
+	if rec["reason"] != "approvals not satisfied" {
+		t.Errorf("reason = %v, want the gate reason", rec["reason"])
+	}
+	if d, _ := rec["detail"].(string); !strings.Contains(d, "Removed from the lock queue") {
+		t.Errorf("detail = %v, want the queue note", rec["detail"])
+	}
+}
+
 // Every per-stack failure source writes the same redacted reason and next
 // step to the log line and the rendered comment.
 func TestReportStackBothSinks(t *testing.T) {
@@ -216,7 +235,7 @@ func TestReportApplyRefusalSkipsReported(t *testing.T) {
 	in := ApplyInput{PRNumber: 21, VCS: fv}
 	err := &RefusalError{Source: "break_glass", Reported: true, Err: errors.New("refused")}
 	recs := captureRecords(t, func() {
-		reportApplyRefusal(context.Background(), in, "run-1", nil, false, err)
+		reportApplyRefusal(context.Background(), in, "run-1", BuildRedactor(nil), nil, false, err)
 	})
 	if len(recs) != 0 || fv.allComments() != "" {
 		t.Fatalf("reported refusal written again: logs=%v comments=%q", recs, fv.allComments())

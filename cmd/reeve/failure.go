@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/reeveops/reeve/internal/config/schemas"
 	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/run"
+	gh "github.com/reeveops/reeve/internal/vcs/github"
 )
 
 // Stages of a PR-triggered command. Each stage has one next step, so a
@@ -54,6 +58,29 @@ type failureReporter struct {
 	stage  string
 	poster failurePoster
 	shared *schemas.Shared
+	// fallback builds a client for a failure that happens before the
+	// command's own client exists, such as a config error. See
+	// fallbackClient.
+	fallback func() (failurePoster, error)
+}
+
+// fallbackClient lets report build a GitHub client when the command fails
+// before it has one. The command's own client needs the loaded config to
+// know which comments are reeve's; this one has none, so the comment author
+// comes from --comment-author or the token. If neither resolves, the
+// client refuses the upsert and only the log line is written.
+func (r *failureReporter) fallbackClient(cmd *cobra.Command, token, repoFull string) {
+	r.fallback = func() (failurePoster, error) {
+		parts := strings.SplitN(repoFull, "/", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return nil, fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
+		}
+		client, err := gh.New(r.ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, nil)...)
+		if err != nil {
+			return nil, err
+		}
+		return client, nil
+	}
 }
 
 func newFailureReporter(ctx context.Context, op string, pr int) *failureReporter {
@@ -94,7 +121,19 @@ func (r *failureReporter) report(errp *error) {
 		attrs = append(attrs, "actor", red.Redact(r.actor))
 	}
 	slog.Error(r.op+" failed", attrs...)
-	if r.poster == nil || r.pr <= 0 {
+	if r.pr <= 0 {
+		return
+	}
+	if r.poster == nil && r.fallback != nil {
+		p, ferr := r.fallback()
+		if ferr != nil {
+			slog.Warn("no GitHub client for the failure comment; the CI log line above has the reason",
+				"op", r.op, "pr", r.pr, "err", firstLine(red.Redact(ferr.Error())))
+			return
+		}
+		r.poster = p
+	}
+	if r.poster == nil {
 		return
 	}
 	// Post on a detached, short deadline: a cancelled run must still say why.

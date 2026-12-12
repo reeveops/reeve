@@ -180,6 +180,14 @@ jobs:
 ```
 
 Use the triggers and permissions from the GitOps caller and arrange bucket authentication.
+
+When a job sets the action's `command` input on an `issue_comment` or `pull_request_review` event, the commenter must pass the same bot guard and `allowed-associations` check as a typed comment command.
+A refused command fails the step and names the actor and association.
+The action also replies on the PR with the refusal, using the `github-token` input.
+That token needs `issues: write` or `pull-requests: write`.
+Without it, the reply is not posted, the step logs `warning: could not post the refusal reply on PR #<N>`, and the refusal still fails the step.
+Workflows that passed `command` on comment events for unlisted actors must add those associations or stop passing `command`.
+On `workflow_dispatch`, `schedule`, and `push`, `command` dispatches without an actor check.
 Keep credentialed preparation restricted to trusted events; the action's internal classifier cannot protect an earlier custom step.
 
 Let the action resolve and verify the PR head before executing workload code.
@@ -189,6 +197,8 @@ Never combine `pull_request_target` with execution of untrusted PR code and priv
 
 The controller uses `github.token` by default; a GitHub App installation token supplied as `reeve_token` changes its GitHub API identity.
 For a custom composite-action job, supply that token as `github-token` instead.
+The action sets `REEVE_TOKEN_IS_DEFAULT=true` when `github-token` is the workflow's `github.token`, and reeve then writes comments as `github-actions[bot]`.
+With any other token, reeve resolves its comment login through `/user` or [`comments.author`](configuration.md#commentsauthor).
 
 Register and install an App with the repository permissions your flow needs: Contents read, Checks read, Pull requests write, and Issues write.
 Team membership resolution may require additional organization access; verify that access when using team approvers.
@@ -212,8 +222,36 @@ The documented candidate `d31c814640689c2f2e1b0d02d2bc11a80a94faab` includes the
 | `master` / `next` | Source-matched per-push prerelease, or source build; the branch moves. |
 | Other branches/forks | Source build. |
 
-Cache identity includes the source repository/hash, variant, platform, and cache schema; cache publication precedes workload execution.
-Unavailable or unverifiable downloads fall back to a source build, which still requires a functioning toolchain and dependency access.
+Each push to `master` or `next` publishes its own prerelease tagged `<branch>-<full-sha>`, for example `master-0123456789abcdef0123456789abcdef01234567`.
+Its assets are `reeve_<full-sha>_linux_amd64.tar.gz`, `reeve_<full-sha>_linux_arm64.tar.gz`, `source-hash.txt`, `checksums.txt`, and `checksums.txt.bundle`.
+Older edge builds used the 7-character SHA in tags and asset names; if you download edge assets by name outside the action, switch to the full SHA.
+`reeve --version` on an edge build reports `<branch>-<full-sha>` as the version and the full SHA as the commit.
+
+Cache identity includes the source repository/hash, variant, platform, resolved release tag, and cache schema; each tag uses an immutable key and cache publication precedes workload execution.
+The cache stores the verified download archive per resolved release tag. If a restore supplies an older tag, a newly resolved archive is still saved under its own key.
+Every run fetches the release's signed checksums and verifies them before using a cached or downloaded archive:
+
+| Result | What happens |
+| --- | --- |
+| Archive digest does not match the verified checksums | The run fails. This is a tamper signal; clear the cache and investigate. |
+| Signature does not verify, or checksums cannot be fetched after three attempts | Source build, with a `::warning::` annotation on the run. |
+| No matching release, missing asset, source-hash mismatch, or the binary fails `reeve --version` | Source build, with the reason in the log. |
+
+A source build is never cached, so the next run pays the toolchain cost again. Source builds still require a functioning toolchain and dependency access.
+
+The cosign signature of the `checksums.txt` must come from the workflow that produced the artifact:
+
+| Ref | Required signing identity |
+| --- | --- |
+| `vX.Y.Z` or a semantic prerelease tag | `release.yml@refs/tags/<the requested version>` |
+| `master`, or a full commit SHA resolving to `master-*` | `edge-build.yml@refs/heads/master` |
+| `next`, or a full commit SHA resolving to `next-*` | `edge-build.yml@refs/heads/next` |
+
+For per-commit artifacts, the resolved release tag determines the branch. A full commit SHA can therefore select either branch; the verifier never assumes master.
+
+A signature from a workflow or ref that is not the artifact kind's required identity is not accepted: the prebuilt binary is never used, and the run falls back to a source build with the reason in the job log - the requested or resolved version, the identity required (`release.yml@refs/tags/<version>` for a version tag, or `edge-build.yml@refs/heads/<master-or-next>` for a per-commit build), the identity the signature actually carries, and the next step. This is the same verification policy the binary fetch applies everywhere else: only a digest mismatch against the verified signed checksums fails the run; a wrong signing identity means a source build for that run.
+
+Releases up to v0.9.0 were signed from `refs/heads/master`. Their own action code uses the older check, so `reeveops/reeve@v0.9.0` and earlier still use the prebuilt binary. The exact-identity check applies from v0.10.0.
 
 The shared workflow uses the composite action from its own exact commit.
 Its self-reference syntax requires GitHub.com and runner 2.336.0 or newer; use the composite action on GHES until that platform supports self references.

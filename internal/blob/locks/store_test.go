@@ -3,10 +3,12 @@ package locks
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/reeveops/reeve/internal/blob"
 	"github.com/reeveops/reeve/internal/blob/filesystem"
 	corelocks "github.com/reeveops/reeve/internal/core/locks"
 )
@@ -365,5 +367,152 @@ func TestWalkersUseLockContentNotTheKey(t *testing.T) {
 	if all[0].Project != project || all[0].Stack != stack {
 		t.Fatalf("walker reported %q/%q, want the real names %q/%q",
 			all[0].Project, all[0].Stack, project, stack)
+	}
+}
+
+// TestStartedHoldNeverExpires pins the maintainer decision: once the hold
+// is started (MarkHeld), expiry frees nothing - a second PR is queued
+// behind the held lock even when the lease has long aged out, and a
+// heartbeat whose every refresh fails cannot free it either.
+func TestStartedHoldNeverExpires(t *testing.T) {
+	ctx := context.Background()
+	fs, err := filesystem.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(fs)
+	const ttl = time.Hour
+
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1", Actor: "alice"}, ttl); err != nil || !ok {
+		t.Fatalf("first acquire: ok=%v err=%v", ok, err)
+	}
+	if err := s.MarkHeld(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1"}); err != nil {
+		t.Fatalf("MarkHeld: %v", err)
+	}
+
+	// Time passes far past the lease.
+	base := time.Now()
+	s.Now = func() time.Time { return base.Add(48 * time.Hour) }
+
+	// Heartbeat refreshes that ALL fail (the CAS store refuses) must not
+	// free the lock either.
+	failingBlob := &failingCASStore{Store: fs}
+	failing := New(failingBlob)
+	failing.Now = s.Now
+	failing.MaxRetries = 1
+	if err := failing.RefreshLease(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1"}, ttl); err == nil {
+		t.Fatal("expected the refresh to fail against an unhealthy CAS store")
+	}
+	l, _, err := s.Get(ctx, "api", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Holder == nil || !l.Holder.HoldStarted {
+		t.Fatalf("the hold must survive the failed refresh: %+v", l.Holder)
+	}
+
+	// A second PR cannot acquire: it queues behind the held lock.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 2, RunID: "r2", Actor: "bob"}, ttl); err != nil || ok {
+		t.Fatalf("the second PR must queue behind the persistent hold, got ok=%v err=%v", ok, err)
+	}
+	l, _, _ = s.Get(ctx, "api", "prod")
+	if l.Holder == nil || l.Holder.PR != 1 || len(l.Queue) != 1 || l.Queue[0].PR != 2 {
+		t.Fatalf("holder and queue after the second attempt: holder=%+v queue=%+v", l.Holder, l.Queue)
+	}
+
+	// The reaper respects the hold too.
+	l, evicted, err := s.Reap(ctx, "api", "prod", ttl)
+	if err != nil || evicted {
+		t.Fatalf("the reaper must not free a started hold: evicted=%v err=%v", evicted, err)
+	}
+	if l.Holder == nil || l.Holder.PR != 1 {
+		t.Fatalf("the reaper must leave the held lock: %+v", l.Holder)
+	}
+
+	// Outcome recording also works on the stale lease store (the hold's
+	// reason is written with the run's terminal state).
+	if err := s.RecordOutcome(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1"}, "failed", "https://ci.example/run/1", "audit/2026/11/12/r1.json"); err != nil {
+		t.Fatalf("RecordOutcome: %v", err)
+	}
+	l, _, _ = s.Get(ctx, "api", "prod")
+	if l.Holder.Outcome != "failed" || l.Holder.RunURL == "" || l.Holder.AuditKey == "" {
+		t.Fatalf("the recorded outcome must persist: %+v", l.Holder)
+	}
+
+	// The holder PR owns its hold: its next run takes it over to fix the
+	// stack. The hold and the recorded outcome stay in place.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-retry", Actor: "alice"}, ttl); err != nil || !ok {
+		t.Fatalf("the holder PR's retry must take over its hold, got ok=%v err=%v", ok, err)
+	}
+	l, _, _ = s.Get(ctx, "api", "prod")
+	if l.Holder == nil || l.Holder.RunID != "r1-retry" || !l.Holder.HoldStarted || l.Holder.Outcome != "failed" {
+		t.Fatalf("the takeover must keep the started hold and its record: %+v", l.Holder)
+	}
+	if len(l.Queue) != 1 || l.Queue[0].PR != 2 {
+		t.Fatalf("the takeover must not touch the other PR's queue slot: %+v", l.Queue)
+	}
+
+	// A second run of the PR while the retry's lease is live is refused.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-third"}, ttl); ok || !errors.Is(err, corelocks.ErrHeldBySamePR) {
+		t.Fatalf("a concurrent run of the PR must be refused, got ok=%v err=%v", ok, err)
+	}
+
+	// The retry stops before applying: the hold is kept, not released.
+	if _, err := s.Release(ctx, "api", "prod", 1, "r1-retry", ttl); !errors.Is(err, corelocks.ErrHoldKept) {
+		t.Fatalf("release of a started hold must keep it, got %v", err)
+	}
+	l, _, _ = s.Get(ctx, "api", "prod")
+	if l.Holder == nil || l.Holder.PR != 1 || !l.Holder.HoldStarted {
+		t.Fatalf("a run that stops before applying must not release the hold: %+v", l.Holder)
+	}
+
+	// The PR's next run takes the hold over again and applies successfully:
+	// only then is the lock released, and the queued PR is promoted.
+	if _, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 1, RunID: "r1-fix"}, ttl); err != nil || !ok {
+		t.Fatalf("the PR's next run must take the hold over again, got ok=%v err=%v", ok, err)
+	}
+	l, err = s.ReleaseApplied(ctx, "api", "prod", 1, "r1-fix", ttl)
+	if err != nil {
+		t.Fatalf("ReleaseApplied: %v", err)
+	}
+	if l.Holder == nil || l.Holder.PR != 2 || l.Holder.HoldStarted {
+		t.Fatalf("a successful apply must release the hold and promote the queue: %+v", l.Holder)
+	}
+}
+
+// failingCASStore refuses every conditional write: a CAS outage mid-apply.
+type failingCASStore struct {
+	blob.Store
+}
+
+func (f *failingCASStore) PutIfMatch(ctx context.Context, key string, r io.Reader, ifMatch string) (*blob.Metadata, error) {
+	return nil, errors.New("conditional write unavailable: simulated CAS outage")
+}
+
+// TestTryAcquireQueuedPRRerunKeepsPlace pins the re-run of a queued PR: it
+// is reported as queued, keeps its place, and adds no second entry.
+func TestTryAcquireQueuedPRRerunKeepsPlace(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)
+	s := newStore(t, now)
+
+	for _, h := range []corelocks.Holder{{PR: 1, RunID: "r1"}, {PR: 2, RunID: "r2"}, {PR: 3, RunID: "r3"}} {
+		if _, _, err := s.TryAcquire(ctx, "api", "prod", h, time.Hour); err != nil {
+			t.Fatalf("seed PR %d: %v", h.PR, err)
+		}
+	}
+
+	l, ok, err := s.TryAcquire(ctx, "api", "prod", corelocks.Holder{PR: 2, RunID: "r2-rerun"}, time.Hour)
+	if err != nil {
+		t.Fatalf("re-run of a queued PR must not error: %v", err)
+	}
+	if ok {
+		t.Fatal("re-run of a queued PR must not acquire")
+	}
+	if l.Holder == nil || l.Holder.PR != 1 {
+		t.Fatalf("holder changed: %+v", l.Holder)
+	}
+	if len(l.Queue) != 2 || l.Queue[0].PR != 2 || l.Queue[1].PR != 3 {
+		t.Fatalf("queue = %+v, want PR 2 then PR 3", l.Queue)
 	}
 }

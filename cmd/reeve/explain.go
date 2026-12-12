@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/reeveops/reeve/internal/config"
 	"github.com/reeveops/reeve/internal/iac"
 	"github.com/reeveops/reeve/internal/run"
-	gh "github.com/reeveops/reeve/internal/vcs/github"
 )
 
 func newExplainCmd() *cobra.Command {
@@ -30,6 +28,8 @@ func newExplainCmd() *cobra.Command {
 	cmd.Flags().String("repo", "", "owner/repo (default: $GITHUB_REPOSITORY)")
 	cmd.Flags().String("token", "", "GitHub token (default: $GITHUB_TOKEN)")
 	cmd.Flags().String("root", "", "Repo root (default: cwd)")
+	addCommentAuthorFlag(cmd)
+	cmd.Flags().Bool("allow-zero-checks", false, "Treat a commit with no check runs and no statuses as passing the required-checks gate (overrides preconditions.allow_zero_checks for this run)")
 	addApprovalFlags(cmd)
 	return cmd
 }
@@ -60,19 +60,7 @@ func runExplain(cmd *cobra.Command, _ []string) (retErr error) {
 	if pr == 0 || repoFull == "" || token == "" {
 		return fmt.Errorf("explain requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN)")
 	}
-	parts := strings.SplitN(repoFull, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
-	}
-
-	// The client comes first so a config error can still be reported on
-	// the PR.
-	rep.at(stageVCS)
-	client, err := gh.New(ctx, token, parts[0], parts[1])
-	if err != nil {
-		return err
-	}
-	rep.poster = client
+	rep.fallbackClient(cmd, token, repoFull)
 
 	rep.at(stageConfig)
 	cfg, err := config.Load(root)
@@ -101,6 +89,13 @@ func runExplain(cmd *cobra.Command, _ []string) (retErr error) {
 		return err
 	}
 
+	rep.at(stageVCS)
+	client, err := newGitHubClient(ctx, cmd, token, repoFull, cfg.Shared)
+	if err != nil {
+		return err
+	}
+	rep.poster = client
+
 	rep.at(stageRun)
 	out, err := run.Explain(ctx, run.ExplainInput{
 		PRNumber:        pr,
@@ -109,6 +104,7 @@ func runExplain(cmd *cobra.Command, _ []string) (retErr error) {
 		CIRunID:         ciRunID,
 		CIRunURL:        runURL,
 		SelfCheckNames:  selfCheckNames(),
+		AllowZeroChecks: flagBool(cmd, "allow-zero-checks"),
 		RepoRoot:        root,
 		RepoPath:        repoPathForRoot(root),
 		Engine:          engine,

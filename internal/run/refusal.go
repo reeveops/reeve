@@ -27,7 +27,14 @@ const (
 	nextAuth      = "check this stack's credential binding in .reeve/auth.yaml (`reeve lint` validates it), then retry"
 	nextEngine    = "read the engine error above, fix it and push, then retry"
 	nextCancelled = "re-run the workflow; stacks after the cancellation did not run"
-	nextSamePR    = "wait for the other run of this PR to finish, then retry"
+	// The lock messages below are sentences in the error text itself, so
+	// the comment does not repeat them on a separate Next line.
+	nextSamePR          = "wait for it to finish, then re-run `/reeve apply`; this PR keeps the lock."
+	nextLockLostBefore  = "Run `/reeve preview` and re-run `/reeve apply`."
+	nextLockLostDuring  = "Run `/reeve preview` to see the current state before re-applying."
+	nextHoldNotSecured  = "Re-run `/reeve apply` once the lock store answers again."
+	nextRefreshLockLost = "Run `/reeve preview` to see the current state."
+	nextEngineHeld      = "fix the change and run `/reeve apply` again; this PR keeps the lock until an apply succeeds or it is unlocked"
 
 	nextPreviewEngine = "fix the error and push, or comment `/reeve preview` to retry"
 )
@@ -84,15 +91,18 @@ func reportStack(op string, ss summary.StackSummary, pr int, actor string, red *
 	if ss.Status != summary.StatusBlocked && ss.Status != summary.StatusError {
 		return ss
 	}
-	reason := ss.Error
+	reason, detail := ss.Error, ""
 	if ss.Status == summary.StatusBlocked {
 		if g, ok := firstFailedGate(ss); ok {
 			if ss.Source == "" {
 				ss.Source = g.Gate
 			}
-			if reason == "" {
-				reason = g.Reason
+			// The gate reason is the refusal. Anything else in the error
+			// (such as the lock-queue removal note) is logged as detail.
+			if ss.Error != "" && ss.Error != g.Reason {
+				detail = ss.Error
 			}
+			reason = g.Reason
 			if ss.Next == "" {
 				ss.Next = preconditions.NextStep(preconditions.GateID(g.Gate))
 			}
@@ -119,6 +129,9 @@ func reportStack(op string, ss summary.StackSummary, pr int, actor string, red *
 	}
 	if actor != "" {
 		attrs = append(attrs, "actor", red.Redact(actor))
+	}
+	if detail != "" {
+		attrs = append(attrs, "detail", shortReason(red, detail))
 	}
 	if ss.BlockedBy > 0 {
 		attrs = append(attrs, "blocked_by_pr", ss.BlockedBy)
@@ -201,12 +214,11 @@ func refusalFacts(err error, defaultNext string) (source, next string) {
 // reportApplyRefusal writes a run-level apply refusal to both sinks: one CI
 // log line and one entry on the commit's apply timeline comment. It runs
 // from Apply's deferred handler, so every early return is covered.
-func reportApplyRefusal(ctx context.Context, in ApplyInput, runID string, tl *applyTimeline, commented bool, err error) {
+func reportApplyRefusal(ctx context.Context, in ApplyInput, runID string, red *redact.Redactor, tl *applyTimeline, commented bool, err error) {
 	var re *RefusalError
 	if errors.As(err, &re) && re.Reported {
 		return
 	}
-	red := BuildRedactor(in.Shared)
 	source, next := refusalFacts(err, nextApplyDefault)
 	blocked := re != nil && re.Blocked
 	var pse *previewSnapshotLoadError

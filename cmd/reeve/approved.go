@@ -57,18 +57,12 @@ func runApproved(cmd *cobra.Command, _ []string) (retErr error) {
 	if repoFull == "" || token == "" {
 		return fmt.Errorf("approved requires --repo (or $GITHUB_REPOSITORY) and --token (or $GITHUB_TOKEN)")
 	}
+	rep.fallbackClient(cmd, token, repoFull)
 
 	parts := strings.SplitN(repoFull, "/", 2)
 	if len(parts) != 2 {
 		return fmt.Errorf("invalid --repo %q (want owner/name)", repoFull)
 	}
-	rep.at(stageVCS)
-	client, err := gh.New(ctx, token, parts[0], parts[1])
-	if err != nil {
-		return err
-	}
-	rep.poster = client
-
 	rep.at(stageConfig)
 	cfg, err := config.Load(root)
 	if err != nil {
@@ -82,6 +76,12 @@ func runApproved(cmd *cobra.Command, _ []string) (retErr error) {
 	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
 		return err
 	}
+	rep.at(stageVCS)
+	client, err := gh.New(ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
+	if err != nil {
+		return err
+	}
+	rep.poster = client
 
 	rep.at(stageBucket)
 	store, err := factory.Open(ctx, cfg.Shared.Bucket, root)

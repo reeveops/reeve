@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/reeveops/reeve/internal/audit"
@@ -96,6 +97,10 @@ type RefreshOutput struct {
 // It is still a state mutation, so every stack is refreshed under its own
 // lock and the run is audited.
 func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
+	// The invocation redactor covers the log sink for the whole command:
+	// registered credential values mask from the moment they resolve.
+	redactor, releaseRedactor := InstallInvocationRedactor(in.Shared)
+	defer releaseRedactor()
 	start := time.Now()
 	runID := runIdentity("refresh", in.RunNumber, in.RunAttempt, in.CommitSHA)
 
@@ -182,7 +187,7 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			}
 		}()
 	}
-	stateEnv, stateCleanup, err := resolveStateAuthEnv(ctx, in.Config, credentialSource)
+	stateEnv, stateSecrets, stateCleanup, err := resolveStateAuthEnv(ctx, in.Config, credentialSource)
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +203,6 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 	pulumiLoginDone := false
 	for _, s := range target {
 		ss := summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env}
-		// One redactor per stack: this stack's credential values are added
-		// below, and every log line and comment for it goes through it.
-		redactor := BuildRedactor(in.Shared)
 		if ctx.Err() != nil {
 			failStack(&ss, redactor, sourceCancelled, "run cancelled before this stack was refreshed: "+ctx.Err().Error(), nextCancelled)
 			anyFailed = true
@@ -256,7 +258,13 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 				}
 				ss.Status = summary.StatusBlocked
 				ss.BlockedBy = holder
-				ss.Error = fmt.Sprintf("stack is locked by PR #%d; refresh rewrites state and must not race an apply", holder)
+				msg := fmt.Sprintf("stack is locked by PR #%d; refresh rewrites state and must not race an apply", holder)
+				if lock.Holder != nil {
+					if reason := lockBlockedReason(lock); reason != "" {
+						msg += " (" + reason + ")"
+					}
+				}
+				ss.Error = msg
 				ss.Gates = []summary.GateTrace{{Gate: "lock_acquirable", Outcome: "fail", Reason: ss.Error}}
 				ss.Source = sourceLock
 				ss.Next = "wait for the PR holding the lock to apply or unlock, then comment `/reeve refresh`"
@@ -267,7 +275,7 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		}
 
 		if !pulumiLoginDone {
-			if loginErr := PulumiLogin(ctx, in.Config, stateEnv); loginErr != nil {
+			if loginErr := PulumiLogin(ctx, in.Config, stateEnv, stateSecrets); loginErr != nil {
 				failStack(&ss, redactor, sourceStateAuth, loginErr.Error(), nextStateAuth)
 				anyFailed = true
 				if acquired && !in.DryRun {
@@ -280,7 +288,7 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		}
 		// ModeApply: a refresh writes state, so it needs write credentials,
 		// not the read-only preview role.
-		authEnv, authCleanup, aerr := resolveAuthEnv(ctx, in.AuthConfig, credentialSource, s.Ref(), auth.ModeApply, LocalAuth{})
+		authEnv, authSecrets, authCleanup, aerr := resolveAuthEnv(ctx, in.AuthConfig, credentialSource, s.Ref(), auth.ModeApply, LocalAuth{})
 		if aerr != nil {
 			failStack(&ss, redactor, sourceAuth, aerr.Error(), nextAuth)
 			anyFailed = true
@@ -291,17 +299,32 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			continue
 		}
 		authEnv = mergeEnv(stateEnv, authEnv)
-		for _, v := range authEnv {
+		// Register only provider-marked secret VALUES: region and path
+		// values stay readable in engine output.
+		for v := range authSecrets {
+			redactor.AddSecret(v)
+		}
+		for v := range stateSecrets {
 			redactor.AddSecret(v)
 		}
 
 		var stopHeartbeat func()
+		var cancelRefreshEngine context.CancelFunc
+		var lostRefresh atomic.Pointer[string]
+		refreshCtx := ctx
 		if acquired && !in.DryRun && in.Locks != nil {
+			// The refresh's engine gets its own cancellable context: a lost
+			// lease aborts the refresh the same way it aborts an apply -
+			// the heartbeat may not refresh it back into ownership.
+			refreshCtx, cancelRefreshEngine = context.WithCancel(ctx)
 			stopHeartbeat = in.Locks.StartHeartbeat(ctx, s.Project, s.Name, corelocks.Holder{
 				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor,
-			}, ttl)
+			}, ttl, func(reason string) {
+				lostRefresh.Store(&reason)
+				cancelRefreshEngine()
+			})
 		}
-		res, rerr := in.Engine.Refresh(ctx, s, iac.RefreshOpts{
+		res, rerr := in.Engine.Refresh(refreshCtx, s, iac.RefreshOpts{
 			Cwd:         absJoin(in.RepoRoot, s.Path),
 			Env:         authEnv,
 			TimeoutSec:  ApplyTimeoutSec(in.Config),
@@ -309,6 +332,11 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		})
 		if stopHeartbeat != nil {
 			stopHeartbeat()
+			cancelRefreshEngine()
+		}
+		refreshLost := ""
+		if p := lostRefresh.Load(); p != nil {
+			refreshLost = *p
 		}
 		authCleanup()
 		if !in.DryRun && in.Locks != nil {
@@ -320,6 +348,15 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		ss.PlanSummary = redactor.Redact(res.Summary)
 		ss.FullPlan = redactor.Redact(res.Output)
 		switch {
+		case refreshLost != "":
+			// The lock was lost mid-refresh: state writes can no longer be
+			// attributed to this run. Fail with what was observed; the lock
+			// is not retaken.
+			refreshLostMsg := fmt.Sprintf(
+				"Refresh aborted on %s: lock lost at %s (%s). Engine interrupted; state may be partially refreshed. %s",
+				s.Ref(), time.Now().UTC().Format(time.RFC3339), refreshLost, nextRefreshLockLost)
+			failStack(&ss, redactor, sourceLock, refreshLostMsg, nextRefreshLockLost)
+			anyFailed = true
 		case rerr != nil:
 			failStack(&ss, redactor, sourceEngine, rerr.Error(), nextEngine)
 			anyFailed = true

@@ -43,6 +43,9 @@ type ExplainInput struct {
 	CIRunID         int64
 	CIRunURL        string
 	SelfCheckNames  []string
+	// AllowZeroChecks overrides the preconditions allow_zero_checks opt-out
+	// from the CLI: zero observed checks pass the required-checks gate.
+	AllowZeroChecks bool
 	RepoRoot        string
 	RepoPath        string // RepoRoot relative to the VCS repository root.
 	Engine          Engine
@@ -88,6 +91,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list changed files: %w", err)
 	}
+	listedFiles := len(changed)
 	changed, _ = scopeChangedFiles(changed, in.RepoPath)
 	cm := changeMappingFromConfig(in.Config)
 	target := discovery.AffectedDetailed(declared, changed, cm).Stacks
@@ -154,16 +158,24 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 			errors.New("this PR maps to no stacks"))
 	}
 
+	preCfg := toPreconditionsConfig(in.Shared)
+
 	// 2. Remaining PR-level facts, all plain reads. Explain is a diagnostic:
 	// a failed read of a gate input degrades that gate to "could not be
 	// evaluated" instead of killing the whole report - the commenter asking
 	// "why?" still gets an answer for everything that could be read.
+	allowZero, zeroNote := zeroChecksOptIn(preCfg.AllowZeroChecks, in.AllowZeroChecks, changed, listedFiles)
 	gi, err := gatherGateInputs(ctx, in.VCS, in.Shared, in.CommentApproval,
 		in.PRNumber, pr, commitSHA, changed,
-		vcs.ChecksGreenOpts{IgnoreRunID: in.CIRunID, IgnoreNames: in.SelfCheckNames})
+		vcs.ChecksGreenOpts{
+			IgnoreRunID:     in.CIRunID,
+			IgnoreNames:     in.SelfCheckNames,
+			AllowZeroChecks: allowZero,
+		})
 	if err != nil {
 		return nil, err
 	}
+	applyZeroChecksNote(gi, zeroNote)
 	// Explain is a diagnostic, so an input it could not read degrades that
 	// one gate to "could not be evaluated" rather than killing the report -
 	// the commenter asking "why?" still gets an answer for the rest. The
@@ -194,7 +206,6 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 	}
 
 	freezeCfg := toFreezeConfig(in.Shared)
-	preCfg := toPreconditionsConfig(in.Shared)
 	hooksConfigured := len(HooksFromEngine(in.Config)) > 0
 	now := time.Now()
 	previewSnapshot, err := LoadPreviewSnapshot(ctx, in.Blob, in.PRNumber, commitSHA)
@@ -270,6 +281,7 @@ func Explain(ctx context.Context, in ExplainInput) (*ExplainOutput, error) {
 			UpToDate:           behind == 0,
 			CommitsBehind:      behind,
 			ChecksGreen:        checksGreen,
+			ChecksFailures:     gi.FailingChecks,
 			HasFreshPreview:    prev.Found,
 			PreviewAge:         prev.Age,
 			PreviewSucceeded:   prev.Succeeded,
