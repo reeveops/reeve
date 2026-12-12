@@ -175,6 +175,20 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	redactor, releaseRedactor := InstallInvocationRedactor(in.Shared)
 	defer releaseRedactor()
 
+	// Run-level refusals (the run stops before any stack result exists)
+	// write one CI log line and one PR comment entry with the reason and
+	// next step. A refusal whose own timeline entry was delivered sets
+	// refusalCommented so it is not posted twice; a failed write leaves it
+	// false and the deferred reporter posts on a terminal context. Deferred after the
+	// redactor install, so it runs while the redactor is still installed.
+	var timeline *applyTimeline
+	refusalCommented := false
+	defer func() {
+		if retErr != nil && out == nil {
+			reportApplyRefusal(ctx, in, runID, redactor, timeline, refusalCommented, retErr)
+		}
+	}()
+
 	// Break-glass fail-fast: a missing justification never starts a run.
 	if in.BreakGlass != nil && strings.TrimSpace(in.BreakGlass.Justification) == "" {
 		return nil, errors.New("break-glass apply requires a non-empty justification")
@@ -202,8 +216,13 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			source = schemas.ApplyTriggerComment
 		}
 		if source != configuredMode {
+			next := "comment `/reeve apply` to apply (apply.trigger: comment)"
+			if configuredMode == schemas.ApplyTriggerMerge {
+				next = "merge the PR to apply (apply.trigger: merge)"
+			}
 			slog.Info("apply skipped: trigger source does not match configured apply.trigger mode",
-				"trigger_source", source, "configured_mode", configuredMode, "pr", in.PRNumber, "sha", in.CommitSHA)
+				"trigger_source", source, "configured_mode", configuredMode, "pr", in.PRNumber, "sha", in.CommitSHA,
+				"next", next)
 			return &ApplyOutput{RunID: runID, DurationSec: int(time.Since(start).Seconds())}, nil
 		}
 	}
@@ -212,7 +231,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	// prefetch it, so head identity and every gate use the same VCS response.
 	pr, err := in.VCS.GetPR(ctx, in.PRNumber)
 	if err != nil {
-		return nil, fmt.Errorf("get pr: %w", err)
+		return nil, refuse("vcs", nextVCS, fmt.Errorf("get pr: %w", err))
 	}
 	if err := validateExpectedPRHead(in.ExpectedHeadSHA); err != nil {
 		return nil, err
@@ -246,7 +265,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	PostAnnotation(ctx, in.Annotations, annotations.EventApplyStarted,
 		"", "", "", "", "", in.PRNumber, in.CommitSHA)
 
-	timeline := newApplyTimeline(in.VCS, in.Blob, in.PRNumber, runID, in.RunNumber, in.CommitSHA, in.CIRunURL)
+	timeline = newApplyTimeline(in.VCS, in.Blob, in.PRNumber, runID, in.RunNumber, in.CommitSHA, in.CIRunURL)
 	timeline.add(ctx, "🚀", "apply starting", "")
 
 	previewSnapshot, err := LoadPreviewSnapshot(ctx, in.Blob, in.PRNumber, in.CommitSHA)
@@ -278,18 +297,18 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 	// 1. Resolve affected stacks (same pipeline as preview).
 	enum, err := in.Engine.EnumerateStacks(ctx, in.RepoRoot)
 	if err != nil {
-		return nil, fmt.Errorf("enumerate stacks: %w", err)
+		return nil, refuse("discovery", nextDiscovery, fmt.Errorf("enumerate stacks: %w", err))
 	}
 	decls, filter := declarationsFromConfig(in.Config)
 	declared := discovery.Resolve(enum, decls, filter)
 	if err := discovery.ValidateUniqueRefs(declared); err != nil {
-		return nil, fmt.Errorf("stack discovery: %w", err)
+		return nil, refuse("discovery", nextDiscovery, fmt.Errorf("stack discovery: %w", err))
 	}
 	previewed, hasPreview := previewSnapshot.StackRefs()
 
 	changed, err := in.VCS.ListChangedFiles(ctx, in.PRNumber)
 	if err != nil {
-		return nil, fmt.Errorf("list changed files: %w", err)
+		return nil, refuse("vcs", nextVCS, fmt.Errorf("list changed files: %w", err))
 	}
 	listedFiles := len(changed)
 	changed, allOutside := scopeChangedFiles(changed, in.RepoPath)
@@ -381,17 +400,17 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			AllowZeroChecks: allowZero,
 		})
 	if err != nil {
-		return nil, err
+		return nil, refuse("vcs", nextVCS, err)
 	}
 	applyZeroChecksNote(gi, zeroNote)
 	// Apply fails closed on an unreadable gate input: an API outage must not
 	// silently pass a gate. The error is propagated so callers can tell
 	// "checks failed" from "checks could not be evaluated".
 	if gi.ChecksErr != nil {
-		return nil, fmt.Errorf("evaluate checks_green: %w", gi.ChecksErr)
+		return nil, refuse("vcs", nextVCS, fmt.Errorf("evaluate checks_green: %w", gi.ChecksErr))
 	}
 	if gi.CompareErr != nil {
-		return nil, fmt.Errorf("compare branches %s..%s: %w", pr.BaseRef, in.CommitSHA, gi.CompareErr)
+		return nil, refuse("vcs", nextVCS, fmt.Errorf("compare branches %s..%s: %w", pr.BaseRef, in.CommitSHA, gi.CompareErr))
 	}
 	checksGreen := gi.ChecksGreen
 	upToDate := gi.UpToDate()
@@ -463,15 +482,17 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			AuthorizingPathsTouched: bgTouched,
 		})
 		if bgErr != nil {
-			timeline.add(ctx, "⛔", "break-glass refused", bgErr.Error())
+			// Only a delivered entry suppresses the deferred reporter.
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", redactor.Redact(bgErr.Error())+". Next: "+nextBreakGlassConfig)
 			outcome = "blocked"
-			return nil, fmt.Errorf("break-glass authorization: %w", bgErr)
+			return nil, refuseBlocked("break_glass", nextBreakGlassConfig, fmt.Errorf("break-glass authorization: %w", bgErr))
 		}
 		if !dec.Authorized {
 			detail := fmt.Sprintf("actor %s is not authorized: %s", in.Actor, strings.Join(dec.Trace, "; "))
-			timeline.add(ctx, "⛔", "break-glass denied", detail)
+			// Only a delivered entry suppresses the deferred reporter.
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass denied", redactor.Redact(detail)+". Next: "+nextBreakGlassDenied)
 			outcome = "blocked"
-			return nil, fmt.Errorf("break-glass denied: %s", detail)
+			return nil, refuseBlocked("break_glass", nextBreakGlassDenied, fmt.Errorf("break-glass denied: %s", detail))
 		}
 		bgDecision = &dec
 		// The justification is operator free text; it passes through the
@@ -500,7 +521,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		// the entry already exists (a retried run) - already recorded, fine.
 		if in.AuditWriter == nil {
 			outcome = "blocked"
-			return nil, errors.New("break-glass apply requires an audit writer; refusing to run without a durable audit trail")
+			return nil, refuse("audit", nextAudit, errors.New("break-glass apply requires an audit writer; refusing to run without a durable audit trail"))
 		}
 		intent := audit.Entry{
 			RunID:      runID + "-intent",
@@ -521,8 +542,9 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			},
 		}
 		if err := in.AuditWriter.Write(ctx, intent); err != nil && !errors.Is(err, blob.ErrPreconditionFailed) {
-			timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply")
-			return nil, fmt.Errorf("break-glass intent audit write failed; refusing to apply: %w", err)
+			// Only a delivered entry suppresses the deferred reporter.
+			refusalCommented = timeline.add(ctx, "⛔", "break-glass refused", "intent audit entry could not be written; refusing to apply. Next: "+nextAudit)
+			return nil, refuse("audit", nextAudit, fmt.Errorf("break-glass intent audit write failed; refusing to apply: %w", err))
 		}
 
 		// The break-glass notification fires once the override is authorized
@@ -547,7 +569,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 
 	executionEnv, executionCleanup, err := iac.ExecutionEnv()
 	if err != nil {
-		return nil, fmt.Errorf("prepare engine execution environment: %w", err)
+		return nil, refuse("runner", nextRunner, fmt.Errorf("prepare engine execution environment: %w", err))
 	}
 	defer executionCleanup()
 	var credentialSource credentialAcquirer
@@ -608,9 +630,8 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		// and the operator can see they never applied. No lock was acquired
 		// for them, so there is nothing to release.
 		if ctx.Err() != nil {
-			ss.Status = summary.StatusError
-			ss.Error = "run cancelled before this stack was applied: " + ctx.Err().Error()
-			summaries = append(summaries, ss)
+			failStack(&ss, redactor, sourceCancelled, "run cancelled before this stack was applied: "+ctx.Err().Error(), nextCancelled)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
@@ -636,21 +657,20 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			// Another run of this PR is live on the stack (its lease has not
 			// ended). Once it ends, this PR's next run takes the lock over.
 			ss.Error = fmt.Sprintf(
-				"another run of PR #%d (%s) is running on %s now: %s. Next: wait for it to finish, then re-run `/reeve apply`; this PR keeps the lock.",
-				in.PRNumber, holderRun, s.Ref(), reason)
+				"another run of PR #%d (%s) is running on %s now: %s. Next: %s",
+				in.PRNumber, holderRun, s.Ref(), reason, nextSamePR)
+			ss.Source = sourceLock
+			ss.Next = nextSamePR
 			anyBlocked = true
-			slog.Info("lock held by concurrent run of same PR",
-				"stack", s.Ref(), "pr", in.PRNumber, "holder_run", holderRun, "this_run", runID)
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 		if err != nil {
-			ss.Status = summary.StatusError
 			// The backend error can quote configuration (endpoints, bucket
 			// paths, credentials); it reaches the PR comment and the CI log, so
-			// redact it here where the summary is built.
-			ss.Error = redactor.Redact(fmt.Sprintf("lock acquire: %v", err))
-			summaries = append(summaries, ss)
+			// failStack redacts it where the summary is built.
+			failStack(&ss, redactor, sourceLockStore, fmt.Sprintf("lock acquire: %v", err), nextLockStore)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 		// Protect the lock for the entire gate-to-apply lifetime. Starting the
@@ -781,6 +801,8 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		}
 		ss.Gates = gatesToTrace(pcResult)
 		ss.BlockedBy = lockBlockedBy
+		// The full trace stays at Debug; a block is reported at Info by
+		// reportStack below with the failing gate, reason, and next step.
 		slog.Debug("preconditions evaluated", "stack", s.Ref(), "blocked", pcResult.Blocked, "gates", ss.Gates)
 
 		if pcResult.Blocked {
@@ -796,7 +818,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 				// reservation cannot become a ghost holder later.
 				ss.Error = appendNote(ss.Error, dequeueBlockedRun(ctx, in.Locks, s, in.PRNumber, runID, ttl, redactor))
 			}
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
@@ -844,22 +866,20 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		// starts. The lock it holds from the gate phase is released; the
 		// record says why.
 		if ctx.Err() != nil {
-			ss.Status = summary.StatusError
-			ss.Error = "run cancelled before this stack was applied: " + ctx.Err().Error()
+			failStack(&ss, redactor, sourceCancelled, "run cancelled before this stack was applied: "+ctx.Err().Error(), nextCancelled)
 			stopHeartbeat()
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "run cancelled before apply")
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
 		if !stateAuthAcquired {
 			resolvedStateEnv, resolvedStateSecrets, stateCleanup, stateErr := resolveStateAuthEnv(ctx, in.Config, credentialSource)
 			if stateErr != nil {
-				ss.Status = summary.StatusError
-				ss.Error = redactor.Redact(stateErr.Error())
+				failStack(&ss, redactor, sourceStateAuth, stateErr.Error(), nextStateAuth)
 				stopHeartbeat()
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "state auth failed")
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 			defer stateCleanup()
@@ -869,11 +889,10 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		}
 		if !pulumiLoginDone {
 			if loginErr := PulumiLogin(ctx, in.Config, stateEnv, stateSecrets); loginErr != nil {
-				ss.Status = summary.StatusError
-				ss.Error = redactor.Redact(loginErr.Error())
+				failStack(&ss, redactor, sourceStateAuth, loginErr.Error(), nextStateAuth)
 				stopHeartbeat()
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "state login failed")
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 			pulumiLoginDone = true
@@ -883,11 +902,10 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		// invocation cache retains provider ownership until every stack exits.
 		authEnv, authSecrets, authCleanup, aerr := resolveAuthEnv(ctx, in.AuthConfig, credentialSource, s.Ref(), auth.ModeApply, LocalAuth{})
 		if aerr != nil {
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(aerr.Error())
+			failStack(&ss, redactor, sourceAuth, aerr.Error(), nextAuth)
 			stopHeartbeat()
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "auth resolve failed")
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 		authEnv = mergeEnv(stateEnv, authEnv)
@@ -937,14 +955,13 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		// The gate-phase heartbeat lost the lock while earlier stacks
 		// applied: this stack never starts, and the lock is not retaken.
 		if p := lostReason.Load(); p != nil {
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(fmt.Sprintf(
-				"apply refused for %s: the lock was lost before its apply started (%s). Nothing was applied - no engine call ran. Run `/reeve preview` and re-run `/reeve apply`.",
-				s.Ref(), *p))
+			failStack(&ss, redactor, sourceLock, fmt.Sprintf(
+				"apply refused for %s: the lock was lost before its apply started (%s). Nothing was applied - no engine call ran. %s",
+				s.Ref(), *p, nextLockLostBefore), nextLockLostBefore)
 			endStack("lock-lost", time.Since(stackStart).Seconds())
 			stopHeartbeat()
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "lock lost before apply")
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			PostAnnotation(ctx, in.Annotations, annotations.EventApplyFailed,
 				s.Project, s.Name, s.Env, "refused", ss.Error, in.PRNumber, in.CommitSHA)
 			continue
@@ -960,18 +977,15 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 		// reason, and the acquired lock is released.
 		runHolder := corelocks.Holder{PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor}
 		if herr := in.Locks.MarkHeld(ctx, s.Project, s.Name, runHolder); herr != nil {
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(fmt.Sprintf(
-				"apply refused for %s: the lock hold could not be marked persistent (%v). Nothing was applied - no engine call ran. Re-run `/reeve apply` once the lock store answers again.",
-				s.Ref(), herr))
-			slog.Error("apply refused: the apply hold could not be marked persistent",
-				"stack", s.Ref(), "pr", in.PRNumber, "run_id", runID, "err", herr)
+			failStack(&ss, redactor, sourceLockStore, fmt.Sprintf(
+				"apply refused for %s: the lock hold could not be marked persistent (%v). Nothing was applied - no engine call ran. %s",
+				s.Ref(), herr, nextHoldNotSecured), nextHoldNotSecured)
 			endStack("hold-not-secured", time.Since(stackStart).Seconds())
 			timeline.add(ctx, "🔒", "apply refused: lock hold not secured", fmt.Sprintf(
 				"%s: the lock would have kept expiring-lease semantics (%v); the engine was not started and the lock was released.", s.Ref(), herr))
 			stopHeartbeat()
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "hold not secured; nothing was applied")
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			PostAnnotation(ctx, in.Annotations, annotations.EventApplyFailed,
 				s.Project, s.Name, s.Env, "refused", ss.Error, in.PRNumber, in.CommitSHA)
 			continue
@@ -1014,15 +1028,13 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			// observed and what to do next; the lock is NOT retaken (the
 			// release below can only remove queue entries a lost run has).
 			aborted := fmt.Sprintf(
-				"Apply aborted on %s: lock lost at %s (%s). Engine interrupted; resources may be partially applied. Run `/reeve preview` to see the current state before re-applying.",
-				s.Ref(), time.Now().UTC().Format(time.RFC3339), lockLost)
-			slog.Warn("apply aborted on lock loss", "stack", s.Ref(), "state", lockLost)
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(aborted)
+				"Apply aborted on %s: lock lost at %s (%s). Engine interrupted; resources may be partially applied. %s",
+				s.Ref(), time.Now().UTC().Format(time.RFC3339), lockLost, nextLockLostDuring)
+			failStack(&ss, redactor, sourceLock, aborted, nextLockLostDuring)
 			stackOutcome = "aborted"
 			endStack(stackOutcome, time.Since(stackStart).Seconds())
 			releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "apply aborted on lock loss")
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			PostAnnotation(ctx, in.Annotations, annotations.EventApplyFailed,
 				s.Project, s.Name, s.Env, "aborted", ss.Error, in.PRNumber, in.CommitSHA)
 			continue
@@ -1041,8 +1053,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			if aerr != nil {
 				failureText = aerr.Error()
 			}
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(failureText)
+			failStack(&ss, redactor, sourceEngine, failureText, nextEngineHeld)
 			stackOutcome = "error"
 			endStack(stackOutcome, time.Since(stackStart).Seconds())
 
@@ -1109,7 +1120,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 				}
 			}
 			ncancel()
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 			PostAnnotation(ctx, in.Annotations, annotations.EventApplyFailed,
 				s.Project, s.Name, s.Env, "failed", ss.Error, in.PRNumber, in.CommitSHA)
 			continue
@@ -1121,7 +1132,7 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 			ss.Status = summary.StatusPlanned
 		}
 		releaseAppliedOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl)
-		summaries = append(summaries, ss)
+		summaries = append(summaries, reportStack("apply", ss, in.PRNumber, in.Actor, redactor))
 	}
 
 	// 4. Render apply comment.

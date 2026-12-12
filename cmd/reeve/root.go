@@ -38,9 +38,10 @@ func NewRootCmd() *cobra.Command {
 		Short: "PR-native, self-hosted GitOps orchestrator for Pulumi, Terraform, and OpenTofu",
 		Long: `reeve is a single-binary GitOps orchestrator that runs inside your CI.
 No control plane, no SaaS backend, no telemetry, no account. The user owns all state.`,
-		Version:       fmt.Sprintf("%s (commit %s, built %s)", version, commit, date),
-		SilenceUsage:  true,
-		SilenceErrors: false,
+		Version:      fmt.Sprintf("%s (commit %s, built %s)", version, commit, date),
+		SilenceUsage: true,
+		// main prints the final error itself, through the redactor.
+		SilenceErrors: true,
 		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 			log.FromEnv(rootLogLevel, rootLogFormat)
 		},

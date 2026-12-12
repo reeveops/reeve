@@ -26,13 +26,19 @@ const (
 // StackSummary is what the render package consumes to build the preview
 // comment. Populated by the run/preview pipeline.
 type StackSummary struct {
-	Project           string
-	Stack             string
-	Env               string
-	Counts            Counts
-	Status            Status
-	BlockedBy         int         // PR number, 0 if none
-	Error             string      // non-empty if Status == StatusError
+	Project   string
+	Stack     string
+	Env       string
+	Counts    Counts
+	Status    Status
+	BlockedBy int    // PR number, 0 if none
+	Error     string // non-empty if Status == StatusError
+	// Next is the one action that clears a blocked or failed stack. The PR
+	// comment and the CI log print the same text.
+	Next string
+	// Source names the step that refused or failed (a gate ID, "lock",
+	// "state_auth", "engine", ...). Logged, not rendered.
+	Source            string
 	FullPlan          string      // raw JSON preview output (redacted)
 	PlanSummary       string      // human-readable short summary (+/-/~/± per resource)
 	PlanDiff          string      // pulumi preview --diff output (redacted)

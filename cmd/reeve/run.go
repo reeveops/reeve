@@ -83,11 +83,18 @@ func addPreviewFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("force", false, "Re-run even if this commit was already applied (ignore the applied-state guard)")
 }
 
-func runPreview(cmd *cobra.Command, _ []string) error {
+func runPreview(cmd *cobra.Command, _ []string) (retErr error) {
 	// Cancelled by SIGINT/SIGTERM via the root signal context (see main.go).
 	ctx := cmd.Context()
 
 	local := flagBool(cmd, "local")
+	// A failure before the preview comment is posted writes a CI log line
+	// and, in a PR run, a PR comment.
+	rep := newFailureReporter(ctx, "preview", flagInt(cmd, "pr"))
+	defer rep.report(&retErr)
+	if !local {
+		rep.fallbackClient(cmd)
+	}
 	localAuth, _ := cmd.Flags().GetStringSlice("local-auth")
 	if len(localAuth) > 0 && !local {
 		return fmt.Errorf("--local-auth only applies to --local runs")
@@ -109,10 +116,13 @@ func runPreview(cmd *cobra.Command, _ []string) error {
 	if token == "" {
 		token = os.Getenv("REEVE_GITHUB_TOKEN")
 	}
+
+	rep.at(stageSetup)
 	env, err := loadRunEnvWithoutStore(cmd)
 	if err != nil {
 		return err
 	}
+	rep.shared = env.cfg.Shared
 	cfg, root, engine, authReg := env.cfg, env.root, env.engine, env.authReg
 	engineCfg := env.engineCfg
 
@@ -168,6 +178,7 @@ func runPreview(cmd *cobra.Command, _ []string) error {
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
 		}
+		rep.at(stageVCS)
 		ghStart := time.Now()
 		client, err := gh.New(ctx, token, parts[0], parts[1], commentAuthorOptions(cmd, cfg.Shared)...)
 		if err != nil {
@@ -176,15 +187,20 @@ func runPreview(cmd *cobra.Command, _ []string) error {
 		slog.Debug("github client constructed", "repo", repoFull, "ms", time.Since(ghStart).Milliseconds())
 		in.VCS = client
 		in.Comments = client
+		rep.poster = client
 	}
 
 	// A failed preview still returns its output: the PR comment and the
 	// per-stack errors were already written, and the operator needs both the
 	// rendered detail and a nonzero exit.
+	// A run-level failure returns no output, and the reporter writes it to
+	// both sinks. With output, the preview comment already carries it.
+	rep.at(stageRun)
 	out, err := run.Preview(ctx, in)
 	if out == nil {
 		return err
 	}
+	rep.at(stageDelegated)
 
 	if local || !out.CommentPosted {
 		// Print the rendered comment to stdout so operators can review.

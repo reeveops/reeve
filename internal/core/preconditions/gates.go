@@ -321,3 +321,32 @@ func fail(g GateID, msg string) GateResult {
 func warn(g GateID, msg string) GateResult {
 	return GateResult{Gate: g, Outcome: OutcomeWarning, Reason: msg}
 }
+
+// NextStep returns the one action that clears a failed gate. The apply
+// comment and the CI log both print it, so a blocked stack always says
+// what to do next. An unknown gate points at /reeve explain.
+func NextStep(g GateID) string {
+	switch g {
+	case GateFork:
+		return "a maintainer applies from a same-repo branch. Fork applies stay off unless a repo admin enables them (https://github.com/reeveops/reeve/blob/master/docs/auth.md#fork-pr-policy)"
+	case GateDraft:
+		return "mark the PR ready for review, then comment `/reeve apply`"
+	case GateUpToDate:
+		return "merge or rebase the base branch, wait for the new preview, then comment `/reeve apply`"
+	case GateChecksGreen:
+		return "fix or re-run the failing required checks, then comment `/reeve apply`"
+	case GatePreviewOK:
+		return "fix the preview error and push, or comment `/reeve preview` to retry"
+	case GatePreviewFresh:
+		return "comment `/reeve preview` for a fresh plan, then `/reeve apply`"
+	case GateApprovals:
+		return "get the required approvals (`/reeve explain` lists them), then comment `/reeve apply`"
+	case GateLock:
+		return "wait for the PR holding the lock to apply or unlock, then comment `/reeve apply`"
+	case GateFreeze:
+		return "wait for the freeze window to end, or use `/reeve breakglass` if configured"
+	case GatePolicy:
+		return "fix the failing policy hooks shown in the apply output and push"
+	}
+	return "run `/reeve explain` to see which gate blocked and why"
+}

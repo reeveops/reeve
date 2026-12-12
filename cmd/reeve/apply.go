@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/reeveops/reeve/internal/audit"
 	blocks "github.com/reeveops/reeve/internal/blob/locks"
 	"github.com/reeveops/reeve/internal/core/breakglass"
+	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/run"
 	"github.com/reeveops/reeve/internal/vcs"
 	gh "github.com/reeveops/reeve/internal/vcs/github"
@@ -45,11 +47,16 @@ Exit codes:
 	return cmd
 }
 
-func runApply(cmd *cobra.Command, _ []string) error {
+func runApply(cmd *cobra.Command, _ []string) (retErr error) {
 	// Cancelled by SIGINT/SIGTERM via the root signal context (see main.go).
 	ctx := cmd.Context()
 
 	pr := flagInt(cmd, "pr")
+	// Every failure before run.Apply writes a CI log line and a PR comment;
+	// run.Apply reports its own.
+	rep := newFailureReporter(ctx, "apply", pr)
+	defer rep.report(&retErr)
+	rep.fallbackClient(cmd)
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runNum := flagIntOrEnv(cmd, "run-number", "GITHUB_RUN_NUMBER")
 	runAttempt, err := flagPositiveIntOrEnv(cmd, "run-attempt", "GITHUB_RUN_ATTEMPT")
@@ -63,21 +70,25 @@ func runApply(cmd *cobra.Command, _ []string) error {
 		token = os.Getenv("REEVE_GITHUB_TOKEN")
 	}
 	actor := flagStringOrEnv(cmd, "actor", "GITHUB_ACTOR")
+	rep.actor = actor
 	ciRunID, _ := strconv.ParseInt(os.Getenv("GITHUB_RUN_ID"), 10, 64)
 	selfNames := selfCheckNames()
 	if pr == 0 || repoFull == "" || token == "" {
 		return fmt.Errorf("apply requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN)")
 	}
 
+	rep.at(stageSetup)
 	env, err := loadRunEnv(cmd)
 	if err != nil {
 		return err
 	}
 	cfg, root, store, engine, authReg := env.cfg, env.root, env.store, env.engine, env.authReg
 	annotationEmitters := env.emitters
+	rep.shared = cfg.Shared
 
 	lockStore := blocks.New(store)
 
+	rep.at(stageVCS)
 	parts := strings.SplitN(repoFull, "/", 2)
 	if len(parts) != 2 {
 		return fmt.Errorf("invalid --repo %q (want owner/name)", repoFull)
@@ -86,6 +97,7 @@ func runApply(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	rep.poster = client
 
 	// Break-glass: resolve the justification, either from --justification or
 	// by strictly parsing the triggering comment ($REEVE_BREAK_GLASS_COMMENT,
@@ -93,6 +105,7 @@ func runApply(cmd *cobra.Command, _ []string) error {
 	// runs NOTHING.
 	force := flagBool(cmd, "force")
 	var bgReq *run.BreakGlassRequest
+	rep.at(stageBreakGlass)
 	if flagBool(cmd, "break-glass") {
 		justification := cmd.Flag("justification").Value.String()
 		if strings.TrimSpace(justification) == "" {
@@ -102,10 +115,16 @@ func runApply(cmd *cobra.Command, _ []string) error {
 			}
 			parsed, perr := breakglass.ParseCommand(raw)
 			if perr != nil {
+				red := run.BuildRedactor(cfg.Shared)
+				slog.Warn("apply refused", "op", "apply", "pr", pr, "actor", red.Redact(actor),
+					"source", "break_glass", "reason", render.OneLine(red.Redact(perr.Error()), render.MaxReasonLen),
+					"next", stageNext[stageBreakGlass])
 				if cerr := client.PostComment(ctx, pr, breakglass.MalformedComment(perr)); cerr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "posting malformed-command comment failed: %v\n", cerr)
 				}
-				return fmt.Errorf("break-glass command malformed (no run): %w", perr)
+				// The log line above and MalformedComment are both sinks.
+				return &run.RefusalError{Source: "break_glass", Blocked: true, Reported: true,
+					Err: fmt.Errorf("break-glass command malformed (no run): %w", perr)}
 			}
 			justification = parsed.Justification
 			force = force || parsed.Force
@@ -121,6 +140,7 @@ func runApply(cmd *cobra.Command, _ []string) error {
 			_ = otelProvider.Shutdown(ctx)
 		}
 	}()
+	rep.at(stageDelegated)
 	out, err := run.Apply(ctx, run.ApplyInput{
 		PRNumber:        pr,
 		TriggerSource:   flagStringOrDefault(cmd, "trigger-source", ""),

@@ -52,11 +52,18 @@ Exit codes:
 	return cmd
 }
 
-func runRefresh(cmd *cobra.Command, _ []string) error {
+func runRefresh(cmd *cobra.Command, _ []string) (retErr error) {
 	ctx := cmd.Context()
 
 	local := flagBool(cmd, "local")
 	pr := flagInt(cmd, "pr")
+	// A failure before the refresh comment is posted writes a CI log line
+	// and, in a PR run, a PR comment.
+	rep := newFailureReporter(ctx, "refresh", pr)
+	defer rep.report(&retErr)
+	if !local {
+		rep.fallbackClient(cmd)
+	}
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runNum := flagIntOrEnv(cmd, "run-number", "GITHUB_RUN_NUMBER")
 	runAttempt, err := flagPositiveIntOrEnv(cmd, "run-attempt", "GITHUB_RUN_ATTEMPT")
@@ -70,15 +77,18 @@ func runRefresh(cmd *cobra.Command, _ []string) error {
 		token = os.Getenv("REEVE_GITHUB_TOKEN")
 	}
 	actor := flagStringOrEnv(cmd, "actor", "GITHUB_ACTOR")
+	rep.actor = actor
 	if !local && (pr == 0 || repoFull == "" || token == "") {
 		return fmt.Errorf("refresh requires --pr, --repo (or $GITHUB_REPOSITORY), and --token (or $GITHUB_TOKEN); use --local to refresh every declared stack")
 	}
 
+	rep.at(stageSetup)
 	env, err := loadRunEnv(cmd)
 	if err != nil {
 		return err
 	}
 	cfg, root, store, engine, authReg := env.cfg, env.root, env.store, env.engine, env.authReg
+	rep.shared = cfg.Shared
 
 	lockStore := blocks.New(store)
 
@@ -109,6 +119,7 @@ func runRefresh(cmd *cobra.Command, _ []string) error {
 	}
 
 	if !local {
+		rep.at(stageVCS)
 		parts := strings.SplitN(repoFull, "/", 2)
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 			return fmt.Errorf("invalid --repo %q: want owner/name", repoFull)
@@ -118,12 +129,16 @@ func runRefresh(cmd *cobra.Command, _ []string) error {
 			return cerr
 		}
 		in.VCS = client
+		rep.poster = client
 	}
 
+	rep.at(stageRun)
 	out, err := run.Refresh(ctx, in)
 	if err != nil {
 		return err
 	}
+	// Per-stack failures are already in the refresh comment and the log.
+	rep.at(stageDelegated)
 	if local || in.VCS == nil {
 		fmt.Fprintln(cmd.OutOrStdout(), out.CommentBody)
 	}

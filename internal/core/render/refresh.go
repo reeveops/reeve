@@ -173,7 +173,9 @@ func renderRefresh(in RefreshInput, opts renderOpts) string {
 				}
 			}
 		}
-		writeError(&b, opts.clampError(s.Error))
+		shown := opts.clampError(s.Error)
+		writeError(&b, shown)
+		writeNext(&b, s.Next, shown)
 		if s.PlanSummary != "" && opts.includeSummary {
 			fmt.Fprintf(&b, "<details><summary>Reconciled resources</summary>\n\n%s\n\n</details>\n\n", s.PlanSummary)
 		}

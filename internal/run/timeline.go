@@ -72,17 +72,20 @@ func applyTimelineKey(pr int, sha string) string {
 	return fmt.Sprintf("runs/pr-%d/timeline/%s.json", pr, shortSHA(sha))
 }
 
-// add appends one event and re-upserts the commit's comment.
-func (t *applyTimeline) add(ctx context.Context, icon, label, detail string) {
+// add appends one event and re-upserts the commit's comment. It reports
+// whether the comment was written.
+func (t *applyTimeline) add(ctx context.Context, icon, label, detail string) bool {
 	if t == nil || !t.enabled {
-		return
+		return false
 	}
 	entry := render.TimelineEntry{Icon: icon, Label: label, Detail: detail}
 	t.in.Entries = t.persist(ctx, entry)
 	body := render.ApplyTimeline(t.in)
 	if err := t.vcs.UpsertComment(ctx, t.pr, body, t.marker); err != nil {
 		slog.Warn("apply timeline comment failed", "err", err, "pr", t.pr, "label", label)
+		return false
 	}
+	return true
 }
 
 // persist appends the entry to the commit's timeline and returns the full

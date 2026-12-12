@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/reeveops/reeve/internal/config/schemas"
 	"github.com/reeveops/reeve/internal/core/discovery"
 	corelocks "github.com/reeveops/reeve/internal/core/locks"
+	"github.com/reeveops/reeve/internal/core/preconditions"
 	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/core/summary"
 	"github.com/reeveops/reeve/internal/iac"
@@ -141,10 +143,12 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 	if pr != nil {
 		forkOptIn := in.Shared != nil && in.Shared.Apply.AllowForkPRs
 		if pr.IsDraft {
-			return nil, fmt.Errorf("PR #%d is in draft - convert to ready for review before refreshing state", in.PRNumber)
+			return nil, refuseBlocked(string(preconditions.GateDraft), "mark the PR ready for review, then comment `/reeve refresh`",
+				fmt.Errorf("PR #%d is in draft - convert to ready for review before refreshing state", in.PRNumber))
 		}
 		if pr.IsFork && !forkOptIn {
-			return nil, fmt.Errorf("PR #%d is from a fork - refresh writes engine state and is denied by default; see docs/auth.md#fork-pr-policy", in.PRNumber)
+			return nil, refuseBlocked(string(preconditions.GateFork), "a maintainer comments `/reeve refresh` on a same-repo branch. Fork refreshes stay off unless a repo admin enables them (https://github.com/reeveops/reeve/blob/master/docs/auth.md#fork-pr-policy)",
+				fmt.Errorf("PR #%d is from a fork - refresh writes engine state and is denied by default; see docs/auth.md#fork-pr-policy", in.PRNumber))
 		}
 		if !in.All {
 			changed, cerr := in.VCS.ListChangedFiles(ctx, in.PRNumber)
@@ -201,10 +205,9 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 	for _, s := range target {
 		ss := summary.StackSummary{Project: s.Project, Stack: s.Name, Env: s.Env}
 		if ctx.Err() != nil {
-			ss.Status = summary.StatusError
-			ss.Error = "run cancelled before this stack was refreshed: " + ctx.Err().Error()
+			failStack(&ss, redactor, sourceCancelled, "run cancelled before this stack was refreshed: "+ctx.Err().Error(), nextCancelled)
 			anyFailed = true
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
@@ -225,8 +228,14 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			ss.Status = summary.StatusBlocked
 			ss.Error = blockReason
 			ss.Gates = []summary.GateTrace{{Gate: "not_in_freeze", Outcome: "fail", Reason: blockReason}}
+			ss.Source = sourceFreeze
+			ss.Next = "wait for the freeze window to end, then comment `/reeve refresh`"
+			if ferr != nil {
+				// Waiting cannot clear a window that does not evaluate.
+				ss.Next = "fix the freeze window in the config (`reeve lint` checks it), then comment `/reeve refresh`"
+			}
 			anyBlocked = true
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 
@@ -237,14 +246,24 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			lock, ok, lerr := in.Locks.TryAcquire(ctx, s.Project, s.Name, corelocks.Holder{
 				PR: in.PRNumber, CommitSHA: in.CommitSHA, RunID: runID, Actor: in.Actor,
 			}, ttl)
+			if errors.Is(lerr, corelocks.ErrHeldBySamePR) {
+				// The store answered: another run of this PR holds the lock.
+				// That is contention, not a storage failure, so it gets lock
+				// guidance; the stack still fails, as before.
+				failStack(&ss, redactor, sourceLock, fmt.Sprintf(
+					"another run of PR #%d holds the lock on %s; refresh rewrites state and must not race it", in.PRNumber, s.Ref()),
+					"wait for the other run of this PR to finish, then comment `/reeve refresh`")
+				anyFailed = true
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
+				continue
+			}
 			if lerr != nil {
-				ss.Status = summary.StatusError
 				// The backend error can quote configuration (endpoints, bucket
 				// paths, credentials); it reaches the PR comment and the CI log,
-				// so redact it here where the summary is built.
-				ss.Error = BuildRedactor(in.Shared).Redact(fmt.Sprintf("lock acquire: %v", lerr))
+				// so failStack redacts it where the summary is built.
+				failStack(&ss, redactor, sourceLockStore, fmt.Sprintf("lock acquire: %v", lerr), nextLockStore)
 				anyFailed = true
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 			acquired = ok
@@ -263,21 +282,22 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 				}
 				ss.Error = msg
 				ss.Gates = []summary.GateTrace{{Gate: "lock_acquirable", Outcome: "fail", Reason: ss.Error}}
+				ss.Source = sourceLock
+				ss.Next = "wait for the PR holding the lock to apply or unlock, then comment `/reeve refresh`"
 				anyBlocked = true
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 		}
 
 		if !pulumiLoginDone {
 			if loginErr := PulumiLogin(ctx, in.Config, stateEnv, stateSecrets); loginErr != nil {
-				ss.Status = summary.StatusError
-				ss.Error = redactor.Redact(loginErr.Error())
+				failStack(&ss, redactor, sourceStateAuth, loginErr.Error(), nextStateAuth)
 				anyFailed = true
 				if acquired && !in.DryRun {
 					releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "state login failed")
 				}
-				summaries = append(summaries, ss)
+				summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 				continue
 			}
 			pulumiLoginDone = true
@@ -286,13 +306,12 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 		// not the read-only preview role.
 		authEnv, authSecrets, authCleanup, aerr := resolveAuthEnv(ctx, in.AuthConfig, credentialSource, s.Ref(), auth.ModeApply, LocalAuth{})
 		if aerr != nil {
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(aerr.Error())
+			failStack(&ss, redactor, sourceAuth, aerr.Error(), nextAuth)
 			anyFailed = true
 			if acquired && !in.DryRun {
 				releaseLockOrLog(ctx, in.Locks, s.Project, s.Name, in.PRNumber, runID, ttl, "auth resolve failed")
 			}
-			summaries = append(summaries, ss)
+			summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 			continue
 		}
 		authEnv = mergeEnv(stateEnv, authEnv)
@@ -350,26 +369,22 @@ func Refresh(ctx context.Context, in RefreshInput) (*RefreshOutput, error) {
 			// attributed to this run. Fail with what was observed; the lock
 			// is not retaken.
 			refreshLostMsg := fmt.Sprintf(
-				"Refresh aborted on %s: lock lost at %s (%s). Engine interrupted; state may be partially refreshed. Run `/reeve preview` to see the current state.",
-				s.Ref(), time.Now().UTC().Format(time.RFC3339), refreshLost)
-			slog.Warn("refresh aborted on lock loss", "stack", s.Ref(), "state", refreshLost)
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(refreshLostMsg)
+				"Refresh aborted on %s: lock lost at %s (%s). Engine interrupted; state may be partially refreshed. %s",
+				s.Ref(), time.Now().UTC().Format(time.RFC3339), refreshLost, nextRefreshLockLost)
+			failStack(&ss, redactor, sourceLock, refreshLostMsg, nextRefreshLockLost)
 			anyFailed = true
 		case rerr != nil:
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(rerr.Error())
+			failStack(&ss, redactor, sourceEngine, rerr.Error(), nextEngine)
 			anyFailed = true
 		case res.Error != "":
-			ss.Status = summary.StatusError
-			ss.Error = redactor.Redact(res.Error)
+			failStack(&ss, redactor, sourceEngine, res.Error, nextEngine)
 			anyFailed = true
 		case res.Counts.Total() == 0:
 			ss.Status = summary.StatusNoOp
 		default:
 			ss.Status = summary.StatusPlanned
 		}
-		summaries = append(summaries, ss)
+		summaries = append(summaries, reportStack("refresh", ss, in.PRNumber, in.Actor, redactor))
 	}
 
 	dur := int(time.Since(start).Seconds())

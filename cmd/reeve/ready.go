@@ -35,10 +35,15 @@ func newReadyCmd() *cobra.Command {
 	return cmd
 }
 
-func runReady(cmd *cobra.Command, _ []string) error {
+func runReady(cmd *cobra.Command, _ []string) (retErr error) {
 	ctx := cmd.Context()
 
 	pr := flagInt(cmd, "pr")
+	// Every failure writes a CI log line and a PR comment with the reason
+	// and next step.
+	rep := newFailureReporter(ctx, "ready", pr)
+	defer rep.report(&retErr)
+	rep.fallbackClient(cmd)
 	sha := flagStringOrEnv(cmd, "sha", "GITHUB_SHA")
 	runURL := flagStringOrEnv(cmd, "run-url", "")
 	repoFull := flagStringOrEnv(cmd, "repo", "GITHUB_REPOSITORY")
@@ -57,27 +62,34 @@ func runReady(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("ready requires --repo (or $GITHUB_REPOSITORY) and --token (or $GITHUB_TOKEN)")
 	}
 
+	rep.at(stageConfig)
+
 	cfg, err := config.Load(root)
 	if err != nil {
 		return err
 	}
 	applyLogConfig(cfg.LogSettings())
+	rep.shared = cfg.Shared
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 	if err := applyApprovalFlags(cmd, cfg.Shared); err != nil {
 		return err
 	}
+	rep.at(stageVCS)
 	client, err := newGitHubClient(ctx, cmd, token, repoFull, cfg.Shared)
 	if err != nil {
 		return err
 	}
+	rep.poster = client
 
+	rep.at(stageBucket)
 	store, err := factory.Open(ctx, cfg.Shared.Bucket, root)
 	if err != nil {
 		return err
 	}
 
+	rep.at(stageVCS)
 	prMeta, err := client.GetPR(ctx, pr)
 	if err != nil {
 		return fmt.Errorf("get pr: %w", err)
