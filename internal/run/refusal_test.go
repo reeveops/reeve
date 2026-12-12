@@ -188,8 +188,12 @@ func TestReportStackBothSinks(t *testing.T) {
 			}
 
 			comment := render.Apply(render.ApplyInput{RunNumber: 1, CommitSHA: "deadbee", Stacks: []summary.StackSummary{got}})
-			if !strings.Contains(comment, reason) {
-				t.Errorf("comment does not carry the log reason %q:\n%s", reason, comment)
+			// The log joins a multi-line error into one line; the comment
+			// keeps the lines. Every line of the log reason is in the comment.
+			for _, part := range strings.Split(reason, "; ") {
+				if !strings.Contains(comment, part) {
+					t.Errorf("comment does not carry %q from the log reason:\n%s", part, comment)
+				}
 			}
 			if !strings.Contains(comment, "**Next:** "+tt.next) {
 				t.Errorf("comment does not carry the next step:\n%s", comment)
@@ -256,5 +260,16 @@ func TestNextStepCoversEveryGate(t *testing.T) {
 		if got := preconditions.NextStep(g); got == "" || got == generic {
 			t.Errorf("gate %s has no specific next step", g)
 		}
+	}
+}
+
+// A multi-line error (a YAML type error names the line and the problem on
+// its second line) keeps every line in the log reason.
+func TestShortReasonKeepsAllLines(t *testing.T) {
+	t.Parallel()
+	got := shortReason(BuildRedactor(nil),
+		"shared.yaml: yaml: unmarshal errors:\n  line 6: cannot unmarshal !!str `x` into int")
+	if !strings.Contains(got, "line 6: cannot unmarshal") || strings.Contains(got, "\n") {
+		t.Fatalf("reason = %q, want both lines on one line", got)
 	}
 }

@@ -6,8 +6,10 @@ A per-stack result is a `summary.StackSummary`. Two fields are added:
 `Next` (rendered) and `Source` (logged only). `internal/run.reportStack`
 fills `Next` from the failing gate when the caller did not set one, writes
 the log line, and returns the summary the comment renders. The log reason is
-the first line of the redacted error, clamped to 300 characters; the comment
-keeps the full redacted error. Because both sinks come from one value, they
+the redacted error with all its lines joined by "; " and clamped to 500
+characters (`render.OneLine`), so a multi-line error such as a YAML error
+keeps the line number and the problem; the comment keeps the full redacted
+error. Because both sinks come from one value, they
 cannot disagree.
 
 Every `summaries = append(...)` in the apply and refresh loops, and every

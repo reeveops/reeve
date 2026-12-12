@@ -15,13 +15,9 @@ func CommandFailureMarker(op string) string {
 // CommandFailure renders the PR comment for a command that stopped before
 // it could post its normal result: what failed, why, and the one next step.
 // reason and next must already be redacted; the CI log carries the same two
-// strings. A multi-line reason keeps only its first line: the full error is
-// in the CI log.
+// strings. A multi-line reason is joined into one line (see OneLine).
 func CommandFailure(op, reason, next string) string {
-	reason = strings.TrimSpace(reason)
-	if i := strings.IndexByte(reason, '\n'); i >= 0 {
-		reason = strings.TrimSpace(reason[:i])
-	}
+	reason = OneLine(reason, MaxReasonLen)
 	var b strings.Builder
 	b.WriteString(CommandFailureMarker(op))
 	b.WriteString("\n")
@@ -30,6 +26,29 @@ func CommandFailure(op, reason, next string) string {
 		fmt.Fprintf(&b, "\n**Next:** %s\n", next)
 	}
 	return b.String()
+}
+
+// MaxReasonLen bounds a refusal reason in a log line and a failure comment.
+// It fits a typical multi-line error, such as a YAML error with its line
+// number, in full.
+const MaxReasonLen = 500
+
+// OneLine joins every non-empty line of s with "; " and clamps the result to
+// max runes, so a multi-line error keeps the lines that say what to fix
+// (a YAML error names the line and the problem on its second line). s must
+// already be redacted.
+func OneLine(s string, max int) string {
+	var parts []string
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			parts = append(parts, line)
+		}
+	}
+	out := strings.Join(parts, "; ")
+	if r := []rune(out); max > 0 && len(r) > max {
+		out = string(r[:max]) + "…"
+	}
+	return out
 }
 
 // breakFences keeps text that comes from errors from opening or closing a

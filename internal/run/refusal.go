@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 
 	"github.com/reeveops/reeve/internal/core/preconditions"
 	"github.com/reeveops/reeve/internal/core/redact"
+	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/core/summary"
 )
 
@@ -15,10 +15,6 @@ import (
 // next step to two sinks: the CI log (a structured slog line) and the PR
 // comment. The helpers below derive both from one value, so the two sinks
 // cannot drift apart.
-
-// maxLogReason bounds the reason in a log line. The PR comment keeps the
-// full (redacted) error; the log line carries its first line, clamped.
-const maxLogReason = 300
 
 // Default next steps for per-stack failures that are not gate blocks.
 const (
@@ -144,20 +140,10 @@ func reportStack(op string, ss summary.StackSummary, pr int, actor string, red *
 	return ss
 }
 
-// shortReason redacts s and keeps its first non-empty line, clamped for a
-// log line.
+// shortReason redacts s and joins all its lines into one, clamped for a log
+// line. The per-stack PR comment keeps the full (redacted) error.
 func shortReason(red *redact.Redactor, s string) string {
-	s = red.Redact(s)
-	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			s = line
-			break
-		}
-	}
-	if len(s) > maxLogReason {
-		s = s[:maxLogReason] + "…"
-	}
-	return s
+	return render.OneLine(red.Redact(s), render.MaxReasonLen)
 }
 
 // RefusalError is a run-level refusal: the whole run stopped before (or

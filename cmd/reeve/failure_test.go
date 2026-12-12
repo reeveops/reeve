@@ -89,6 +89,9 @@ func TestFailureReporterWritesBothSinks(t *testing.T) {
 				t.Errorf("record = %v", rec)
 			}
 			reason, _ := rec["reason"].(string)
+			if lines := strings.Split(tt.err.Error(), "\n"); len(lines) > 1 && !strings.Contains(reason, lines[len(lines)-1]) {
+				t.Errorf("reason %q dropped the last line of a multi-line error", reason)
+			}
 			if len(poster.bodies) != 1 {
 				t.Fatalf("comments posted = %d, want 1", len(poster.bodies))
 			}

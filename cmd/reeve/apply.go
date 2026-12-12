@@ -12,6 +12,7 @@ import (
 	"github.com/reeveops/reeve/internal/audit"
 	blocks "github.com/reeveops/reeve/internal/blob/locks"
 	"github.com/reeveops/reeve/internal/core/breakglass"
+	"github.com/reeveops/reeve/internal/core/render"
 	"github.com/reeveops/reeve/internal/run"
 	"github.com/reeveops/reeve/internal/vcs"
 	gh "github.com/reeveops/reeve/internal/vcs/github"
@@ -116,7 +117,7 @@ func runApply(cmd *cobra.Command, _ []string) (retErr error) {
 			if perr != nil {
 				red := run.BuildRedactor(cfg.Shared)
 				slog.Warn("apply refused", "op", "apply", "pr", pr, "actor", red.Redact(actor),
-					"source", "break_glass", "reason", firstLine(red.Redact(perr.Error())),
+					"source", "break_glass", "reason", render.OneLine(red.Redact(perr.Error()), render.MaxReasonLen),
 					"next", stageNext[stageBreakGlass])
 				if cerr := client.PostComment(ctx, pr, breakglass.MalformedComment(perr)); cerr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "posting malformed-command comment failed: %v\n", cerr)

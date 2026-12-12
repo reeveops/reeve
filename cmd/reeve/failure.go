@@ -114,7 +114,7 @@ func (r *failureReporter) report(errp *error) {
 	if errors.Is(err, run.ErrPRHeadMismatch) || errors.Is(err, run.ErrExpectedPRHeadInvalid) {
 		source, next = "pr_head", "the PR head moved during the run; wait for the preview of the new commit, then retry"
 	}
-	reason := firstLine(red.Redact(err.Error()))
+	reason := render.OneLine(red.Redact(err.Error()), render.MaxReasonLen)
 	next = red.Redact(next)
 	attrs := []any{"op", r.op, "pr", r.pr, "source", source, "reason", reason, "next", next}
 	if r.actor != "" {
@@ -128,7 +128,7 @@ func (r *failureReporter) report(errp *error) {
 		p, ferr := r.fallback()
 		if ferr != nil {
 			slog.Warn("no GitHub client for the failure comment; the CI log line above has the reason",
-				"op", r.op, "pr", r.pr, "err", firstLine(red.Redact(ferr.Error())))
+				"op", r.op, "pr", r.pr, "err", render.OneLine(red.Redact(ferr.Error()), render.MaxReasonLen))
 			return
 		}
 		r.poster = p
@@ -142,14 +142,6 @@ func (r *failureReporter) report(errp *error) {
 	body := render.CommandFailure(r.op, reason, next)
 	if cerr := r.poster.UpsertComment(ctx, r.pr, body, render.CommandFailureMarker(r.op)); cerr != nil {
 		slog.Warn("posting failure comment failed; the CI log line above has the reason",
-			"op", r.op, "pr", r.pr, "err", firstLine(red.Redact(cerr.Error())))
+			"op", r.op, "pr", r.pr, "err", render.OneLine(red.Redact(cerr.Error()), render.MaxReasonLen))
 	}
-}
-
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = strings.TrimSpace(s[:i])
-	}
-	return s
 }

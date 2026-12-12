@@ -14,11 +14,11 @@ func TestCommandFailureGolden(t *testing.T) {
 	assertGolden(t, "command_failure.md", got)
 }
 
-func TestCommandFailureKeepsOneLine(t *testing.T) {
+func TestCommandFailureJoinsLines(t *testing.T) {
 	t.Parallel()
-	got := CommandFailure("ready", "first\nsecond", "")
-	if strings.Contains(got, "second") {
-		t.Fatalf("multi-line reason leaked past the first line:\n%s", got)
+	got := CommandFailure("ready", "first\n\n  second\n", "")
+	if !strings.Contains(got, "**reeve ready failed:** first; second\n") {
+		t.Fatalf("multi-line reason not joined into one line:\n%s", got)
 	}
 	if strings.Contains(got, "**Next:**") {
 		t.Fatalf("empty next step rendered a Next line:\n%s", got)
@@ -84,5 +84,31 @@ func TestNextNotRepeatedWhenInError(t *testing.T) {
 	}
 	if !strings.Contains(got, next) {
 		t.Fatalf("next step missing:\n%s", got)
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{"single line", "lock acquire: timeout", 500, "lock acquire: timeout"},
+		{"yaml error keeps the line number",
+			"shared.yaml: yaml: unmarshal errors:\n  line 6: cannot unmarshal !!str `abc` into int", 500,
+			"shared.yaml: yaml: unmarshal errors:; line 6: cannot unmarshal !!str `abc` into int"},
+		{"blank lines dropped", "\n a \n\n b \n", 500, "a; b"},
+		{"clamped by runes", "ééééé", 3, "ééé…"},
+		{"no limit", "abc", 0, "abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := OneLine(tt.in, tt.max); got != tt.want {
+				t.Errorf("OneLine(%q, %d) = %q, want %q", tt.in, tt.max, got, tt.want)
+			}
+		})
 	}
 }
