@@ -57,11 +57,12 @@ Out of scope:
 
 ## Impact
 
-- New package `internal/audit` reader (`Reader`, `Query`).
+- `internal/audit` gains `Reader` and `Query`.
 - New command `cmd/reeve/audit.go`.
 - `internal/audit.Entry` and `Stack` gain v2 fields. `SchemaVersion`
   becomes `2`.
 - `internal/run/apply.go`, `internal/run/refresh.go`, and
   `cmd/reeve/locks.go` fill the new fields.
 - New capability spec `openspec/specs/audit/spec.md`.
-- Docs: new `docs/audit.md`; `docs/break-glass.md` links to it.
+- Docs: new `docs/audit.md`. `docs/break-glass.md` and `docs/self-hosting.md`
+  link to it.

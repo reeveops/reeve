@@ -60,8 +60,8 @@ after redaction.
 ### Requirement: Unreadable entries fail closed
 
 An entry that cannot be fetched, does not parse, or has an unknown
-`schema_version` is unreadable. Without `--allow-partial`, the command MUST
-print no results, name each unreadable key, and exit non-zero. With
+`schema_version` is unreadable. Without `--allow-partial`, `reeve audit list`
+MUST print no results, name each unreadable key, and exit non-zero. With
 `--allow-partial`, it MUST print the readable results, name each skipped key
 on stderr, and exit 0. A failed list call MUST exit non-zero in both modes.
 
@@ -79,6 +79,18 @@ on stderr, and exit 0. A failed list call MUST exit non-zero in both modes.
 - **AND** stderr names the skipped key
 - **AND** the command exits 0
 
+### Requirement: Show fails on an unreadable entry
+
+`--allow-partial` MUST apply to `reeve audit list` only. When the entry
+`reeve audit show` targets is unreadable, `show` MUST name the key and exit
+non-zero.
+
+#### Scenario: Show an unreadable entry
+
+- **GIVEN** the entry for `run-42` is not valid JSON
+- **WHEN** an operator runs `reeve audit show run-42`
+- **THEN** the command names the key and exits 1
+
 ### Requirement: Query output is redacted
 
 Every value the query commands print, on stdout or stderr, MUST pass through
@@ -95,9 +107,10 @@ Every value the query commands print, on stdout or stderr, MUST pass through
 
 New audit entries MUST use `schema_version: 2`. A v2 entry MUST record its
 trigger (`comment`, `merge`, or `cli`, plus the redacted command for a
-comment). Each v2 stack MUST record the approvals the approvals gate counted,
-the gate results in evaluation order, and the plan digest when the run
-manifest has one. reeve MUST NOT rewrite an existing entry.
+comment). Each v2 stack MUST record the approvals counted by the approvals
+gate and the gate results in evaluation order. It MUST also record the plan
+digest when the run manifest has one. reeve MUST NOT rewrite an existing
+entry.
 
 #### Scenario: Comment-triggered apply
 
@@ -114,13 +127,19 @@ manifest has one. reeve MUST NOT rewrite an existing entry.
 
 ### Requirement: v1 entries stay readable
 
-The query commands MUST read v1 entries. The `table` format and `show` MUST
-print "not recorded" for each v2 field of a v1 entry. `json` and `jsonl`
-MUST keep `schema_version: 1` and add no v2 fields.
+The query commands MUST read v1 entries. `reeve audit list` MUST print v1
+and v2 entries together. `reeve audit show` in `table` format MUST print
+"not recorded" for each v2 field of a v1 entry. `json` and `jsonl` MUST keep
+`schema_version: 1` and add no v2 fields.
 
-#### Scenario: Mixed versions
+#### Scenario: Mixed versions in a list
 
 - **GIVEN** a v1 entry and a v2 entry in the window
 - **WHEN** an operator runs `reeve audit list`
 - **THEN** both are printed
-- **AND** the v1 entry shows "not recorded" for trigger, approvals, gates, and plan digest
+
+#### Scenario: Show a v1 entry
+
+- **GIVEN** a v1 entry
+- **WHEN** an operator runs `reeve audit show` with its run ID
+- **THEN** the output shows "not recorded" for trigger, approvals, gates, and plan digest

@@ -7,9 +7,17 @@ read surface of `blob.Store`: list and get. It never calls the CAS probe,
 because the probe writes an object, and the query commands must work with
 read-only bucket credentials.
 
-The key layout is date-partitioned: `audit/YYYY/MM/DD/<run-id>.json`. When a
-query has a time window, the reader lists only the day prefixes inside that
-window, in UTC. With no window it lists `audit/`. A key outside that layout
+The key layout is date-partitioned: `audit/YYYY/MM/DD/<run-id>.json`. The
+reader picks prefixes from the time window, in UTC:
+
+| Window | Prefixes listed |
+| --- | --- |
+| `--since` and `--until` | each day from the `--since` day to the `--until` day |
+| `--since` only | each day from the `--since` day to tomorrow, to allow for clock skew |
+| `--until` only | `audit/` |
+| none | `audit/` |
+
+The `started_at` filter then applies to every listed entry. A key outside that layout
 is ignored, so other objects under the prefix do not break a query.
 
 `reeve audit show <run-id>` has no date, so it lists `audit/` and matches
@@ -36,8 +44,8 @@ duration back from now (`72h`). The clock is injectable for tests. A
 
 Values for `--op` and `--outcome` are not checked against a fixed list.
 Today's writers use `apply`, `refresh`, and `force_unlock`, and outcomes such
-as `break_glass_intent`. A closed list would reject entries written by a
-newer reeve.
+as `break_glass_intent`. A closed list rejects entries written by a newer
+reeve.
 
 ## Order and output
 
@@ -61,11 +69,15 @@ recorded" for each v2 field of a v1 entry.
 An entry is unreadable when the get fails, the JSON does not parse, or
 `schema_version` is not 1 or 2. Without `--allow-partial`, the command
 prints no results, names each unreadable key on stderr, and exits 1. An
-audit tool that silently drops records hides exactly the records someone may
-have damaged on purpose. With `--allow-partial`, the command prints the
+audit tool that silently drops records hides records that someone damaged on
+purpose. With `--allow-partial`, the command prints the
 readable results, names each skipped key on stderr, and exits 0.
 
 A failed list call is never partial. It always exits 1.
+
+`--allow-partial` applies to `list` only. `show` targets one entry, so a
+partial result has nothing to print. When that entry is unreadable, `show`
+names the key and exits 1.
 
 ## Redaction
 
@@ -125,6 +137,6 @@ than the blob credentials.
 AGENTS.md asks for a config key with every CLI flag that sets runtime
 behavior. The filters are per-query arguments, not behavior, so they get no
 config key. `--format` and `--allow-partial` are closer to behavior. This
-proposal gives them no config key, because the commands are run by hand and
-a repository default for "skip unreadable audit entries" weakens fail
-closed. Reviewers should confirm or ask for `audit.query.format`.
+proposal gives them no config key because operators run the commands by
+hand. A repository default that skips unreadable entries weakens fail-closed
+behavior. Confirm this choice, or ask for `audit.query.format`.
