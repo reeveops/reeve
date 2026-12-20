@@ -28,6 +28,8 @@ each stack, which gates passed, or which reviewed plan was applied.
   the counted approvals, the gate results, and the plan digest.
 - **v1 entries** stay readable. The query commands show their v2 fields as
   "not recorded". reeve never rewrites an existing entry.
+- **Schema version rules:** a new version only adds fields, and an older
+  binary still reads newer entries.
 
 ## Scope
 
@@ -43,10 +45,14 @@ Out of scope:
 
 ## Dependencies
 
-- The plan digest comes from plan locking
-  (`openspec/changes/plan-locking/`). Until that change ships its code, v2
-  entries record no digest. The query commands show "none" for a v2 stack
-  with no digest, and "not recorded" for a v1 entry.
+- The plan digest comes from the digest-binding tasks of plan locking
+  (`openspec/changes/plan-locking/`). Plan locking itself is in the code.
+  Digest binding is not. Until it ships, no manifest records a digest and v2
+  entries record none. The query commands show "none" for a v2 stack with no
+  digest, and "not recorded" for a v1 entry.
+- Four open changes add audit fields: `trusted-config-source`,
+  `fork-preview-authorization`, `plan-locking`, and `approval-chain`. Each
+  follows the schema version rules in `design.md` when it ships.
 
 ## Security-sensitive paths
 

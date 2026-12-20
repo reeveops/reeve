@@ -59,7 +59,7 @@ after redaction.
 
 ### Requirement: Unreadable entries fail closed
 
-An entry that cannot be fetched, does not parse, or has an unknown
+An entry that cannot be fetched, does not parse, or has no valid
 `schema_version` is unreadable. Without `--allow-partial`, `reeve audit list`
 MUST print no results, name each unreadable key, and exit non-zero. With
 `--allow-partial`, it MUST print the readable results, name each skipped key
@@ -99,7 +99,7 @@ Every value the query commands print, on stdout or stderr, MUST pass through
 #### Scenario: Secret in a stored reason
 
 - **GIVEN** an entry whose break-glass justification contains a value that
-  matches a configured redaction pattern
+  matches a built-in redaction rule, such as a GitHub token
 - **WHEN** an operator runs `reeve audit show` in any format
 - **THEN** the output does not contain the value
 
@@ -115,7 +115,8 @@ entry.
 #### Scenario: Comment-triggered apply
 
 - **GIVEN** a stack approved by two reviewers
-- **WHEN** `/reeve apply` applies it with plan locking on
+- **AND** a run manifest that records a plan digest for the stack
+- **WHEN** `/reeve apply` applies it
 - **THEN** the entry has `trigger.source: comment` and the command
 - **AND** the stack lists both approvers, each gate result, and the plan digest
 
@@ -124,6 +125,49 @@ entry.
 - **GIVEN** a stack whose checks gate fails
 - **WHEN** `/reeve apply` runs
 - **THEN** the stack's gate results end with the failed checks gate and its reason
+
+#### Scenario: Manifest without a plan digest
+
+- **GIVEN** a run manifest that records no plan digest for the stack
+- **WHEN** `/reeve apply` applies it
+- **THEN** the stack's entry has no plan digest
+- **AND** `reeve audit show` prints "none" for it
+
+### Requirement: v2 fields are redacted before write
+
+Every string in a v2 field MUST pass through `internal/core/redact` before
+the entry is written. This covers the trigger command, each gate reason, and
+each approval field.
+
+#### Scenario: Secret in a gate reason
+
+- **GIVEN** a gate reason that contains a credential registered for the run
+- **WHEN** the apply writes its audit entry
+- **THEN** the stored entry does not contain the credential
+
+### Requirement: Schema versions only add fields
+
+A new `schema_version` MUST only add fields. It MUST NOT remove a field or
+change what a field means. A change that adds audit fields MUST bump
+`schema_version` by one and name its fields in this spec. The query commands
+MUST read an entry whose version is newer than the binary knows. The
+readable formats MUST print the fields the binary knows. `json` and `jsonl`
+MUST keep every stored field. The command MUST write one stderr line that
+names the highest version seen.
+
+#### Scenario: Older binary, newer entry
+
+- **GIVEN** an entry with `schema_version: 3` and a field this binary does not know
+- **WHEN** an operator runs `reeve audit list --format json`
+- **THEN** the entry is printed with the unknown field intact
+- **AND** stderr says entries from a newer schema version exist
+- **AND** the command exits 0
+
+#### Scenario: Missing schema version
+
+- **GIVEN** an entry with no `schema_version`
+- **WHEN** an operator runs `reeve audit list`
+- **THEN** the command prints no results, names the key, and exits 1
 
 ### Requirement: v1 entries stay readable
 

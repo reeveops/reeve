@@ -59,15 +59,16 @@ stable.
 - `show` prints one entry: a readable block for `table`, the entry for
   `json` or `jsonl`.
 
-JSON output is the stored entry after redaction. A v1 entry keeps
-`schema_version: 1` and has no v2 fields, so a script can tell "not
-recorded" from "none" by the version. The readable formats print "not
-recorded" for each v2 field of a v1 entry.
+JSON output is the stored entry after redaction, including fields this
+binary does not know. A v1 entry keeps `schema_version: 1` and has no v2
+fields, so a script can tell "not recorded" from "none" by the version. The
+readable formats print "not recorded" for each v2 field of a v1 entry.
 
 ## Unreadable entries
 
 An entry is unreadable when the get fails, the JSON does not parse, or
-`schema_version` is not 1 or 2. Without `--allow-partial`, the command
+`schema_version` is missing or less than 1. A version newer than the binary
+knows is readable. See "Schema versions" below. Without `--allow-partial`, the command
 prints no results, names each unreadable key on stderr, and exits 1. An
 audit tool that silently drops records hides records that someone damaged on
 purpose. With `--allow-partial`, the command prints the
@@ -81,15 +82,47 @@ names the key and exits 1.
 
 ## Redaction
 
-The commands build the redactor from the loaded config
-(`run.BuildRedactor(cfg.Shared)`) and pass every output string through it:
-table cells, JSON values, and stderr messages. Writers already redact
-justifications, reasons, and errors. Redacting again on read covers entries
-written before a pattern was added.
+Redaction happens twice.
+
+At write, every string in a v2 field goes through the run's redactor before
+the entry is stored. That covers the trigger command, each gate reason, and
+each approval field. `gatesToTrace` copies gate reasons unredacted today, so the
+writer redacts them itself. The run's redactor knows the credential values
+registered during that run. This is the main defence.
+
+At read, the commands use `run.BuildRedactor` and pass every output string
+through it: table cells, JSON values, and stderr messages. reeve has no
+configurable redaction patterns. `run.BuildRedactor` applies the built-in
+credential rules, and a query registers no runtime credential values. Read
+redaction therefore catches only values that match a built-in rule, such as
+a GitHub token. It covers entries written before a rule was added.
 
 ## Schema v2
 
 `SchemaVersion` becomes `2`. All new fields are additive.
+
+### Schema versions
+
+The audit log is write-once and must stay readable for as long as the
+bucket keeps it. Three rules follow.
+
+1. A new version only adds fields. No version removes a field or changes
+   what a field means.
+2. Every change that adds audit fields bumps `schema_version` by one and
+   names its fields in `openspec/specs/audit/spec.md`. The reader uses that
+   list to print "not recorded" for fields newer than the entry. The open
+   changes that add audit fields (`trusted-config-source`,
+   `fork-preview-authorization`, `plan-locking`, `approval-chain`) follow
+   this rule when they ship.
+3. An entry with a version newer than the binary knows is readable. The
+   readable formats print the fields the binary knows. JSON output keeps
+   every stored field. The command writes one stderr line that says newer
+   entries exist and names the highest version seen.
+
+Rule 3 keeps an operator's older binary working after CI moves to a newer
+reeve. It is safe because of rule 1: an older reader never misreads a field.
+No migration rewrites old entries. The comment on `audit.SchemaVersion`
+that says a bump needs a migration is replaced with these rules.
 
 ```json
 {
@@ -120,7 +153,8 @@ written before a pattern was added.
   stops the trace at the first failure, so gates after it are absent, not
   `skipped`. Overridden gates stay in `break_glass.overridden_gates`.
 - `plan_digest` is the digest from the run manifest. It is empty when plan
-  locking is off or the manifest recorded no digest.
+  locking is off or the manifest recorded no digest. No manifest records a
+  digest until the digest-binding tasks of `plan-locking` ship.
 
 A writer from this change writes v2 only. A v1 entry in the bucket stays as
 it is.
@@ -132,11 +166,11 @@ load config to find the bucket, open it with `blob/factory`, and build the
 reader. They do not create a VCS client, an engine, or credentials other
 than the blob credentials.
 
-## Open question
+## Decision: flags without config keys
 
 AGENTS.md asks for a config key with every CLI flag that sets runtime
 behavior. The filters are per-query arguments, not behavior, so they get no
-config key. `--format` and `--allow-partial` are closer to behavior. This
-proposal gives them no config key because operators run the commands by
-hand. A repository default that skips unreadable entries weakens fail-closed
-behavior. Confirm this choice, or ask for `audit.query.format`.
+config key. `--format` and `--allow-partial` also get no config key. Output
+format is a choice for each invocation. A repository default that skips
+unreadable entries weakens fail-closed behavior. The review of `6048edc`
+agreed with this choice.
