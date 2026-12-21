@@ -34,9 +34,25 @@ type rewriteFn func(*yaml.Node) (bool, error)
 func NewMigrator() *Migrator {
 	m := &Migrator{registry: map[migrationKey]migrationFn{}, rewrites: map[string][]rewriteFn{}}
 	m.registry[migrationKey{ConfigType: "notifications", From: 1}] = migrateLegacySlackToChannels
+	// The slack: rewrite also runs here, without a version bump, so a
+	// version 2 file that still has the block is converted too.
+	m.rewrites["notifications"] = []rewriteFn{rewriteSlackToChannels}
 	m.rewrites["drift"] = []rewriteFn{rewriteDriftSinksToChannels}
 	m.rewrites["shared"] = []rewriteFn{rewriteUnpinnedToApprovalBinding, rewriteDropApplyCommand}
 	return m
+}
+
+// rewriteSlackToChannels converts a `slack:` block at any file version. It
+// reports whether the file had the key.
+func rewriteSlackToChannels(root *yaml.Node) (bool, error) {
+	m := docMapping(root)
+	if m == nil {
+		return false, fmt.Errorf("notifications: expected a mapping document")
+	}
+	if mappingValue(m, "slack") == nil {
+		return false, nil
+	}
+	return true, migrateLegacySlackToChannels(root)
 }
 
 // rewriteDropApplyCommand deletes shared.yaml's removed apply.command key.
@@ -195,6 +211,11 @@ func migrateLegacySlackToChannels(root *yaml.Node) error {
 		return nil // nothing to rewrite; version bump only
 	}
 	slackVal := m.Content[slackIdx+1]
+	if isNullNode(slackVal) {
+		// An empty `slack:` declares no channel. Drop the key.
+		m.Content = append(m.Content[:slackIdx], m.Content[slackIdx+2:]...)
+		return nil
+	}
 	if slackVal.Kind != yaml.MappingNode {
 		return fmt.Errorf("notifications: slack: expected a mapping")
 	}

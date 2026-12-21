@@ -29,7 +29,9 @@ func newLintCmd() *cobra.Command {
 			if retired, err := config.ScanRetiredDir(root); err == nil {
 				fmt.Fprint(cmd.ErrOrStderr(), config.FormatRetiredReport(retired))
 			}
-			cfg, err := config.Load(root)
+			// The report above already lists retired keys, so the load does
+			// not log them a second time.
+			cfg, err := config.LoadWith(root, config.LoadOptions{QuietRetired: true})
 			if err != nil {
 				return err
 			}

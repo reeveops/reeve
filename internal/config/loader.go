@@ -65,6 +65,19 @@ func (c *Config) DeprecationWarnings() []string {
 // multiple engine files parse here (unique engine.type per file) but
 // Validate rejects more than one until multi-engine routing exists.
 func Load(root string) (*Config, error) {
+	return LoadWith(root, LoadOptions{})
+}
+
+// LoadOptions changes how LoadWith reports what it finds.
+type LoadOptions struct {
+	// QuietRetired skips the per-key warning log for retired keys. The
+	// findings are still returned in Config.Retired. `reeve lint` sets it
+	// because it prints its own report of the same keys.
+	QuietRetired bool
+}
+
+// LoadWith is Load with options.
+func LoadWith(root string, opts LoadOptions) (*Config, error) {
 	dir := filepath.Join(root, ".reeve")
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -136,8 +149,10 @@ func Load(root string) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range found {
-			slog.Warn("config: " + r.Warning())
+		if !opts.QuietRetired {
+			for _, r := range found {
+				slog.Warn("config: " + r.Warning())
+			}
 		}
 		cfg.Retired = append(cfg.Retired, found...)
 

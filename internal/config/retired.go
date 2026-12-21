@@ -197,7 +197,13 @@ func scanRetired(configType, file string, root *yaml.Node) []RetiredFinding {
 			continue
 		}
 		segs := strings.Split(key.Path, ".")
-		walkRetired(top, segs, nil, func(parent, keyNode *yaml.Node, path []string) {
+		walkRetired(top, segs, nil, func(parent, keyNode, value *yaml.Node, path []string) {
+			// An old key with an empty value sets nothing. The schema
+			// field decodes it to its zero value, as it always did. A
+			// removed key has no field, so it is still reported and dropped.
+			if key.Kind != RetiredRemoved && isNullNode(value) {
+				return
+			}
 			f := RetiredFinding{Key: key, File: file, Path: strings.Join(path, "."), Line: keyNode.Line}
 			if key.conflictsWith != "" && mappingValue(parent, key.conflictsWith) != nil {
 				f.conflict = true
@@ -210,7 +216,7 @@ func scanRetired(configType, file string, root *yaml.Node) []RetiredFinding {
 }
 
 // walkRetired calls found for each key node that matches segs under m.
-func walkRetired(m *yaml.Node, segs, prefix []string, found func(parent, keyNode *yaml.Node, path []string)) {
+func walkRetired(m *yaml.Node, segs, prefix []string, found func(parent, keyNode, value *yaml.Node, path []string)) {
 	if m == nil || m.Kind != yaml.MappingNode || len(segs) == 0 {
 		return
 	}
@@ -221,11 +227,16 @@ func walkRetired(m *yaml.Node, segs, prefix []string, found func(parent, keyNode
 		}
 		path := append(append([]string(nil), prefix...), k.Value)
 		if len(segs) == 1 {
-			found(m, k, path)
+			found(m, k, v, path)
 			continue
 		}
 		walkRetired(v, segs[1:], path, found)
 	}
+}
+
+// isNullNode reports a YAML null: `key:`, `key: null` or `key: ~`.
+func isNullNode(n *yaml.Node) bool {
+	return n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!null"
 }
 
 // applyRetired scans one file and prepares it for the strict decode. It
@@ -242,7 +253,7 @@ func applyRetired(configType, file string, data []byte) ([]RetiredFinding, []byt
 	changed := false
 	for _, f := range findings {
 		if f.conflict {
-			return nil, nil, fmt.Errorf("%s:%d: %w: %s and %s; keep %s and delete %s (or run `reeve migrate-config`). See %s",
+			return nil, nil, fmt.Errorf("%s:%d: %w: %s and %s; keep %s and delete %s. See %s",
 				f.File, f.Line, ErrRetiredKeyConflict, f.Path, f.Key.conflictsWith, f.Key.conflictsWith, f.Path, f.DocsURL())
 		}
 		if f.Key.load == nil {
@@ -259,7 +270,7 @@ func applyRetired(configType, file string, data []byte) ([]RetiredFinding, []byt
 	// The tree holds the first document only. Keep the loader's refusal of
 	// a second document, which re-encoding the tree would hide.
 	if err := rejectSecondDocument(data); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
 	}
 	out, err := yaml.Marshal(&root)
 	if err != nil {

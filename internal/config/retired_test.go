@@ -215,6 +215,83 @@ sinks:
 	}
 }
 
+// A version 2 notifications file that still has a slack: block loads, and
+// migrate-config converts it.
+func TestRetiredSlackBlockInVersion2File(t *testing.T) {
+	t.Parallel()
+	v2 := strings.Replace(legacyNotifications, "version: 1", "version: 2", 1)
+	root := writeReeve(t, map[string]string{
+		"shared.yaml": sharedYAMLMin, "pulumi.yaml": engineYAMLMin, "notifications.yaml": v2,
+	})
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Notifications.Channels) != 1 || len(cfg.Retired) != 1 {
+		t.Fatalf("channels = %+v, retired = %+v", cfg.Notifications.Channels, cfg.Retired)
+	}
+	if err := NewMigrator().MigrateDirectory(filepath.Join(root, ".reeve"), false); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	found, err := ScanRetiredDir(root)
+	if err != nil || len(found) != 0 {
+		t.Fatalf("after migrate: findings = %+v, err = %v", found, err)
+	}
+	after, err := Load(root)
+	if err != nil || len(after.Notifications.Channels) != 1 {
+		t.Fatalf("migrated v2 file: %v, %+v", err, after)
+	}
+}
+
+// An old key with an empty value sets nothing, as before. It is not a
+// finding and not a conflict, and migrate-config accepts the file.
+func TestRetiredKeyWithNullValue(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct{ file, body string }{
+		"slack null":              {"notifications.yaml", "version: 1\nconfig_type: notifications\nslack: null\n"},
+		"slack empty":             {"notifications.yaml", "version: 2\nconfig_type: notifications\nslack:\n"},
+		"slack null and channels": {"notifications.yaml", "version: 2\nconfig_type: notifications\nslack: ~\nchannels:\n  - type: slack\n    channel: \"#x\"\n"},
+		"sinks null and channels": {"drift.yaml", "version: 1\nconfig_type: drift\nsinks:\nchannels: []\n"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := writeReeve(t, map[string]string{
+				"shared.yaml": sharedYAMLMin, "pulumi.yaml": engineYAMLMin, tc.file: tc.body,
+			})
+			cfg, err := Load(root)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if len(cfg.Retired) != 0 {
+				t.Fatalf("retired = %+v, want none", cfg.Retired)
+			}
+			if err := NewMigrator().MigrateDirectory(filepath.Join(root, ".reeve"), true); err != nil {
+				t.Fatalf("migrate --dry-run: %v", err)
+			}
+		})
+	}
+}
+
+// The conflict error must not send the user to migrate-config, which leaves
+// a file with both keys as it is.
+func TestRetiredConflictErrorDoesNotNameMigrate(t *testing.T) {
+	t.Parallel()
+	_, err := Load(writeReeve(t, map[string]string{
+		"shared.yaml": sharedYAMLMin, "pulumi.yaml": engineYAMLMin,
+		"drift.yaml": "version: 1\nconfig_type: drift\nchannels: []\nsinks:\n  - type: slack\n    channel: \"#d\"\n    on: [drift_detected]\n",
+	}))
+	if !errors.Is(err, ErrRetiredKeyConflict) {
+		t.Fatalf("want ErrRetiredKeyConflict, got %v", err)
+	}
+	if strings.Contains(err.Error(), "migrate-config") {
+		t.Fatalf("conflict error names migrate-config: %v", err)
+	}
+	if !strings.Contains(err.Error(), ".reeve/drift.yaml") {
+		t.Fatalf("conflict error lacks the file: %v", err)
+	}
+}
+
 // A retired key must not hide the loader's refusal of a second document.
 func TestRetiredKeyKeepsSecondDocumentRefusal(t *testing.T) {
 	t.Parallel()
@@ -224,6 +301,9 @@ func TestRetiredKeyKeepsSecondDocumentRefusal(t *testing.T) {
 	}))
 	if err == nil || !strings.Contains(err.Error(), "multiple YAML documents") {
 		t.Fatalf("want second-document refusal, got %v", err)
+	}
+	if !strings.Contains(err.Error(), ".reeve/notifications.yaml") {
+		t.Fatalf("refusal lacks the file name: %v", err)
 	}
 }
 

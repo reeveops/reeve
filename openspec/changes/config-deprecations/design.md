@@ -97,6 +97,19 @@ load. reeve does not pick a winner. This is today's behavior for
 `approval_binding`. `sinks:` with `channels:` and `slack:` with `channels:`
 follow it.
 
+### Empty values and file versions
+
+An old key with an empty value (`slack:`, `slack: null`) sets nothing. It is
+not a finding and not a conflict, and the file loads as it always did. A
+`removed` key is the exception: it is reported and dropped even when empty,
+because no schema field accepts it.
+
+The `slack:` rewrite runs on a `notifications.yaml` of any version. A version
+2 file that still has the block loads, and `reeve migrate-config` converts it.
+
+The conflict error does not name `reeve migrate-config`. That command leaves a
+file with both keys as it is, so the user has to delete the old key by hand.
+
 ### Message format
 
 Warning for a `renamed` or `restructured` key:
