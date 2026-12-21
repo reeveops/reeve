@@ -67,7 +67,7 @@ break_glass:
   and `org/team` slugs (expanded via the VCS API; an unresolvable team
   never matches — fail closed).
 - `codeowners` — the actor is an owner (directly or via team) of at least
-  one file changed by the PR, per the CODEOWNERS file at the PR HEAD.
+  one file changed by the PR, per the CODEOWNERS file on the default branch.
 - `anyone` — any actor. Justification and audit still apply. Use with care.
 - `vcs_bypass` — reserved for GitHub ruleset bypass actors. The config key
   parses, but authorization fails with a clear "not yet supported" error:
@@ -161,8 +161,10 @@ log gets one `break-glass refused` warning (fields `rule`, `min_length`,
 
 ## Authorization is head-resolved (self-add by design)
 
-The `break_glass:` config and CODEOWNERS content **as of the PR HEAD**
-decide who is authorized. That means a PR can add its own author to
+The `break_glass:` config **as of the PR HEAD** decides who is authorized.
+CODEOWNERS is different: reeve reads it from the latest commit of the default
+branch, never from the PR, so a CODEOWNERS edit in a PR grants nothing until
+it merges. For the config, that means a PR can add its own author to
 `internal_list` and then break-glass — deliberately: in a real emergency
 the responder may need to grant themselves access, and reeve's philosophy
 is to allow-and-audit rather than babysit.
