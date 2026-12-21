@@ -44,6 +44,19 @@ type Config struct {
 	// references in non-designated fields (left literal). Surfaced by
 	// `reeve lint` and logged at load.
 	EnvExpandWarnings []string
+
+	// Retired lists every retired key found in the loaded files. Each one
+	// loaded with its old behavior and was logged once as a warning.
+	Retired []RetiredFinding
+}
+
+// DeprecationWarnings returns one message per retired key that was loaded.
+func (c *Config) DeprecationWarnings() []string {
+	out := make([]string, 0, len(c.Retired))
+	for _, f := range c.Retired {
+		out = append(out, f.Warning())
+	}
+	return out
 }
 
 // Load reads .reeve/ under root (or root itself if root points at a file),
@@ -117,6 +130,17 @@ func Load(root string) (*Config, error) {
 			return nil, fmt.Errorf("%s: unsupported version %d (want 1..%d)", f, hdr.Version, max)
 		}
 
+		// Retired keys keep loading. The scan records each one, logs a
+		// warning, and hands back bytes the strict decode accepts.
+		found, data, err := applyRetired(hdr.ConfigType, repoRelConfigPath(f), data)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range found {
+			slog.Warn("config: " + r.Warning())
+		}
+		cfg.Retired = append(cfg.Retired, found...)
+
 		switch hdr.ConfigType {
 		case "shared":
 			if prev, ok := seenType["shared"]; ok {
@@ -125,9 +149,6 @@ func Load(root string) (*Config, error) {
 			seenType["shared"] = f
 			var s schemas.Shared
 			if err := strictDecode(data, &s); err != nil {
-				if hint := removedKeyHint(err); hint != "" {
-					return nil, fmt.Errorf("%s: %s", f, hint)
-				}
 				return nil, fmt.Errorf("%s: %w", f, err)
 			}
 			cfg.Shared = &s
@@ -163,11 +184,6 @@ func Load(root string) (*Config, error) {
 			if err := strictDecode(data, &n); err != nil {
 				return nil, fmt.Errorf("%s: %w", f, err)
 			}
-			// The original single slack: block predates channels:. Alpha
-			// rule: no silent compat - reject with the conversion pointer.
-			if n.Slack != nil {
-				return nil, fmt.Errorf("%s: the slack: block was replaced by channels: - run `reeve migrate-config` to convert the file (see docs/notifications.md)", f)
-			}
 			cfg.Notifications = &n
 			cfg.ChannelSourceFiles = append(cfg.ChannelSourceFiles, repoRelConfigPath(f))
 		case "drift":
@@ -179,10 +195,11 @@ func Load(root string) (*Config, error) {
 			if err := strictDecode(data, &d); err != nil {
 				return nil, fmt.Errorf("%s: %w", f, err)
 			}
-			// `sinks:` was the original spelling of `channels:`. Alpha rule:
-			// no silent compat - reject with the conversion pointer.
+			// `sinks:` is the original spelling of `channels:` and still
+			// loads. applyRetired has already refused a file with both.
 			if len(d.DeprecatedSinks) > 0 {
-				return nil, fmt.Errorf("%s: sinks: was renamed to channels: - run `reeve migrate-config` to convert the file, or rename the key", f)
+				d.Channels = d.DeprecatedSinks
+				d.DeprecatedSinks = nil
 			}
 			cfg.Drift = &d
 			cfg.ChannelSourceFiles = append(cfg.ChannelSourceFiles, repoRelConfigPath(f))
@@ -231,9 +248,8 @@ func Load(root string) (*Config, error) {
 }
 
 // maxSchemaVersion returns the highest supported schema version for a
-// config_type. notifications is at 2 (the generic `channels:` list); the
-// original version-1 `slack:` block is rejected at load with a pointer at
-// `reeve migrate-config`.
+// config_type. notifications is at 2 (the generic `channels:` list). The
+// original version-1 `slack:` block still loads as one Slack channel.
 func maxSchemaVersion(configType string) int {
 	if configType == "notifications" {
 		return 2
@@ -465,22 +481,6 @@ func (c *Config) LogSettings() (level, format string) {
 		return "", ""
 	}
 	return c.Shared.LogLevel, c.Shared.LogFormat
-}
-
-// removedKeyHint turns the raw yaml.v3 "field X not found in type Y" error for
-// a deliberately-removed config key into an actionable message, or "" when the
-// error is something else. Other retired keys (slack:, sinks:) get their own
-// pointers at their decode site; this covers keys the strict decoder rejects
-// generically with an unhelpful Go type name.
-func removedKeyHint(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "field command not found in type schemas.ApplyConfig") {
-		return "apply.command was removed: apply now runs the engine's native apply, so there is no custom command. Delete the key. To control how apply is triggered use apply.trigger (comment|merge). See docs/configuration.md"
-	}
-	return ""
 }
 
 func strictDecode(data []byte, out any) error {

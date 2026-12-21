@@ -23,6 +23,12 @@ func newLintCmd() *cobra.Command {
 		Short: "Static check across all .reeve/*.yaml files",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, _ := os.Getwd()
+			// Retired keys: list every old-style key across all files
+			// with its replacement and update path. They still load, so
+			// this never changes the exit code.
+			if retired, err := config.ScanRetiredDir(root); err == nil {
+				fmt.Fprint(cmd.ErrOrStderr(), config.FormatRetiredReport(retired))
+			}
 			cfg, err := config.Load(root)
 			if err != nil {
 				return err
