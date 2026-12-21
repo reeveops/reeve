@@ -119,9 +119,14 @@ func (c *Client) GetPR(ctx context.Context, number int) (*vcs.PR, error) {
 		return nil, err
 	}
 	out := &vcs.PR{
-		Number:   pr.GetNumber(),
-		HeadSHA:  pr.GetHead().GetSHA(),
-		BaseRef:  pr.GetBase().GetRef(),
+		Number:  pr.GetNumber(),
+		HeadSHA: pr.GetHead().GetSHA(),
+		BaseRef: pr.GetBase().GetRef(),
+		// One response carries head SHA, base SHA and both repositories, so
+		// they describe one snapshot of the PR.
+		BaseSHA:  pr.GetBase().GetSHA(),
+		BaseRepo: pr.GetBase().GetRepo().GetFullName(),
+		HeadRepo: pr.GetHead().GetRepo().GetFullName(),
 		Title:    pr.GetTitle(),
 		Author:   pr.GetUser().GetLogin(),
 		IsDraft:  pr.GetDraft(),
