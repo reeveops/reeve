@@ -12,7 +12,7 @@
 
 ### Requirement: Break-glass CODEOWNERS base locking is optional and off by default
 
-The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_glass.codeowners_from_base` MUST default to `false`: false keeps reading CODEOWNERS from the latest commit of the default branch, while true resolves the break-glass `codeowners` source from the exact trusted base SHA. In both modes, PR CODEOWNERS edits MUST be inert until merge.
+The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_glass.codeowners_from_base` MUST default to `false`. When `false`, reeve keeps reading CODEOWNERS from the latest commit of the default branch. When `true`, reeve resolves the break-glass `codeowners` source from the exact trusted base SHA. In both modes, PR CODEOWNERS edits MUST be inert until merge.
 
 #### Scenario: Default reads CODEOWNERS from the default branch
 

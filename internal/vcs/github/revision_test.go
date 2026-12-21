@@ -44,17 +44,20 @@ type fakeRepo struct {
 	trees   map[string][]fakeEntry
 	// truncated marks trees the server reports as truncated.
 	truncated map[string]bool
-	blobs     map[string][]byte
+	// treeAnswers overrides the SHA the server reports for a tree.
+	treeAnswers map[string]string
+	blobs       map[string][]byte
 	// requests records every path the server saw.
 	requests []string
 }
 
 func newFakeRepo() *fakeRepo {
 	return &fakeRepo{
-		commits:   map[string][2]string{commitSHA: {commitSHA, rootTreeSHA}},
-		trees:     map[string][]fakeEntry{},
-		truncated: map[string]bool{},
-		blobs:     map[string][]byte{},
+		commits:     map[string][2]string{commitSHA: {commitSHA, rootTreeSHA}},
+		trees:       map[string][]fakeEntry{},
+		truncated:   map[string]bool{},
+		treeAnswers: map[string]string{},
+		blobs:       map[string][]byte{},
 	}
 }
 
@@ -98,7 +101,11 @@ func (r *fakeRepo) client(t *testing.T) *Client {
 				http.NotFound(w, req)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"sha": id, "tree": entries, "truncated": r.truncated[id]})
+			answer := id
+			if other, ok := r.treeAnswers[id]; ok {
+				answer = other
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": answer, "tree": entries, "truncated": r.truncated[id]})
 		case "blobs":
 			data, ok := r.blobs[id]
 			if !ok {
@@ -172,6 +179,22 @@ func TestReadConfigAt(t *testing.T) {
 		if !strings.HasPrefix(p, "/repos/o/r/git/") {
 			t.Errorf("request outside the Git data API: %s", p)
 		}
+	}
+}
+
+// An executable regular file (mode 100755) is still a regular file.
+func TestReadConfigAtAcceptsExecutableFile(t *testing.T) {
+	t.Parallel()
+	r := standardRepo()
+	exe := r.file("shared.yaml", sharedYAML)
+	exe.Mode = modeExecutable
+	r.trees[reeveSHA] = []fakeEntry{exe}
+	files, err := r.client(t).ReadConfigAt(context.Background(), "o/r", commitSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Path != ".reeve/shared.yaml" || string(files[0].Data) != sharedYAML {
+		t.Fatalf("got %+v", files)
 	}
 }
 
@@ -322,6 +345,30 @@ func TestReadConfigAtFailsClosed(t *testing.T) {
 			name: "blob ID is not a full SHA",
 			mutate: func(r *fakeRepo) {
 				r.trees[reeveSHA] = []fakeEntry{{Path: "shared.yaml", Mode: modeFile, Type: "blob", SHA: "abc"}}
+			},
+			want: vcs.ErrRevisionMismatch, noBlobs: true,
+		},
+		{
+			name:   "server answers for another root tree",
+			mutate: func(r *fakeRepo) { r.treeAnswers[rootTreeSHA] = otherSHA },
+			want:   vcs.ErrRevisionMismatch, noBlobs: true,
+		},
+		{
+			name:   "server answers for another .reeve tree",
+			mutate: func(r *fakeRepo) { r.treeAnswers[reeveSHA] = otherSHA },
+			want:   vcs.ErrRevisionMismatch, noBlobs: true,
+		},
+		{
+			name: "config file listed twice",
+			mutate: func(r *fakeRepo) {
+				r.trees[reeveSHA] = []fakeEntry{r.file("shared.yaml", sharedYAML), r.file("shared.yaml", engineYAML)}
+			},
+			want: vcs.ErrRevisionMismatch, noBlobs: true,
+		},
+		{
+			name: "config file name holds a path separator",
+			mutate: func(r *fakeRepo) {
+				r.trees[reeveSHA] = []fakeEntry{r.file("../shared.yaml", sharedYAML)}
 			},
 			want: vcs.ErrRevisionMismatch, noBlobs: true,
 		},

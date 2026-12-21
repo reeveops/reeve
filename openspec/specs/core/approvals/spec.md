@@ -109,8 +109,8 @@ so operators immediately learn the source is inert.
 ### Head-resolved; self-add flagged, not forbidden (with opt-in lockdown)
 
 Authorization resolves against the break-glass config as of the PR HEAD.
-CODEOWNERS is read from the latest commit of the default branch, never from
-the PR HEAD, so a CODEOWNERS edit in the PR grants nothing before merge.
+reeve reads CODEOWNERS from the latest commit of the default branch, never
+from the PR HEAD. A CODEOWNERS edit in the PR grants nothing before merge.
 Adding oneself to the authorization surface in
 the same PR is allowed BY DESIGN (the emergency responder may need to) — the
 default trades this availability for a loud audit trail: the audit record

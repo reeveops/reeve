@@ -28,12 +28,12 @@ const (
 // configDir is the only directory ReadConfigAt reads.
 const configDir = ".reeve"
 
-// maxConfigFiles bounds how many config files one revision may hold. The
+// maxConfigFiles bounds how many config files one revision can hold. The
 // loader accepts one file per config type, so a real directory is far
 // below this.
 const maxConfigFiles = 64
 
-// codeownersPaths is the full set ReadCodeownersAt may read: the three
+// codeownersPaths is the full set ReadCodeownersAt can read: the three
 // locations GitHub recognizes.
 var codeownersPaths = map[string]bool{
 	"CODEOWNERS":         true,
@@ -77,6 +77,18 @@ func (c *Client) ReadConfigAt(ctx context.Context, repo, sha string) ([]vcs.Revi
 		name := e.GetPath()
 		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
 			continue
+		}
+		// A git tree lists each direct child once, by a name with no
+		// slash. A listing that breaks either rule is not that tree: a
+		// slash yields a path outside .reeve, and a repeat yields two
+		// files with one path.
+		if strings.Contains(name, "/") {
+			return nil, fmt.Errorf("%s at %s lists entry %q with a path separator: %w",
+				configDir, sha, name, vcs.ErrRevisionMismatch)
+		}
+		if _, dup := entries[name]; dup {
+			return nil, fmt.Errorf("%s at %s lists %q more than once: %w",
+				configDir, sha, name, vcs.ErrRevisionMismatch)
 		}
 		names = append(names, name)
 		entries[name] = e

@@ -21,7 +21,9 @@ type PR struct {
 	// read from it, also for a fork PR.
 	BaseRepo string
 	// HeadRepo is the repository the head commit lives in ("owner/name").
-	// It differs from BaseRepo for a fork PR.
+	// It differs from BaseRepo for a fork PR. It is empty when GitHub
+	// omits the head repository, for example after a fork is deleted, so
+	// callers must not assume it is set.
 	HeadRepo string
 	Title    string
 	Author   string
@@ -112,7 +114,7 @@ var (
 	// ErrRevisionMismatch: the server answered for a different commit, or
 	// the file content does not match the object the commit's tree names.
 	ErrRevisionMismatch = errors.New("content does not match the requested revision")
-	// ErrPathNotAllowed: the path is outside what the capability may read.
+	// ErrPathNotAllowed: the path is outside what the capability can read.
 	ErrPathNotAllowed = errors.New("path is not allowed for this read")
 	// ErrNotRegularFile: the path is a symlink, a submodule, or a
 	// directory. It is never followed.
