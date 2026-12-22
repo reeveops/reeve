@@ -250,7 +250,7 @@ func TestReadConfigAtFailsClosed(t *testing.T) {
 		{
 			name:   "unknown commit",
 			sha:    otherSHA,
-			want:   vcs.ErrRevisionFileNotFound,
+			want:   vcs.ErrRevisionNotFound,
 			mutate: func(*fakeRepo) {},
 		},
 		{
@@ -433,6 +433,71 @@ func TestReadConfigAtFailsClosed(t *testing.T) {
 	}
 }
 
+// A commit the server does not have is not "the file is absent": no tree was
+// read, so a caller must not treat the path as proven missing.
+func TestUnknownCommitIsNotFileNotFound(t *testing.T) {
+	t.Parallel()
+	r := standardRepo()
+	_, err := r.client(t).ReadConfigAt(context.Background(), "o/r", otherSHA)
+	if errors.Is(err, vcs.ErrRevisionFileNotFound) {
+		t.Errorf("ReadConfigAt reported an unknown commit as a missing file: %v", err)
+	}
+	_, err = r.client(t).ReadCodeownersAt(context.Background(), "o/r", otherSHA, "CODEOWNERS")
+	if errors.Is(err, vcs.ErrRevisionFileNotFound) {
+		t.Errorf("ReadCodeownersAt reported an unknown commit as a missing file: %v", err)
+	}
+}
+
+// Inputs exactly at a limit are accepted. The over-limit cases live in the
+// FailsClosed tables.
+func TestReadAtLimitsAreInclusive(t *testing.T) {
+	t.Parallel()
+	atCap := strings.Repeat("x", vcs.MaxRevisionFileBytes)
+
+	t.Run("config file of exactly the size cap", func(t *testing.T) {
+		t.Parallel()
+		r := standardRepo()
+		r.trees[reeveSHA] = []fakeEntry{r.file("shared.yaml", atCap)}
+		files, err := r.client(t).ReadConfigAt(context.Background(), "o/r", commitSHA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != 1 || len(files[0].Data) != vcs.MaxRevisionFileBytes {
+			t.Fatalf("got %d files, want one of %d bytes", len(files), vcs.MaxRevisionFileBytes)
+		}
+	})
+
+	t.Run("exactly the maximum number of config files", func(t *testing.T) {
+		t.Parallel()
+		r := standardRepo()
+		var entries []fakeEntry
+		for i := 0; i < maxConfigFiles; i++ {
+			entries = append(entries, r.file(fmt.Sprintf("f%d.yaml", i), sharedYAML))
+		}
+		r.trees[reeveSHA] = entries
+		files, err := r.client(t).ReadConfigAt(context.Background(), "o/r", commitSHA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != maxConfigFiles {
+			t.Fatalf("got %d files, want %d", len(files), maxConfigFiles)
+		}
+	})
+
+	t.Run("CODEOWNERS of exactly the size cap", func(t *testing.T) {
+		t.Parallel()
+		r := standardRepo()
+		r.trees[rootTreeSHA] = []fakeEntry{r.file("CODEOWNERS", atCap)}
+		got, err := r.client(t).ReadCodeownersAt(context.Background(), "o/r", commitSHA, "CODEOWNERS")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != vcs.MaxRevisionFileBytes {
+			t.Fatalf("got %d bytes, want %d", len(got), vcs.MaxRevisionFileBytes)
+		}
+	})
+}
+
 func TestReadConfigAtTransportFailure(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -519,6 +584,7 @@ func TestReadCodeownersAtFailsClosed(t *testing.T) {
 	}{
 		{name: "fork repository", repo: "attacker/r", path: "CODEOWNERS", want: vcs.ErrWrongRepository},
 		{name: "branch name", sha: "main", path: "CODEOWNERS", want: vcs.ErrNotExactRevision},
+		{name: "unknown commit", sha: otherSHA, path: "CODEOWNERS", want: vcs.ErrRevisionNotFound},
 		{
 			name: "file missing", path: ".github/CODEOWNERS",
 			mutate: func(r *fakeRepo) { r.trees[githubSHA] = nil },
@@ -632,23 +698,30 @@ func TestReadCodeownersAtDoesNotFallBack(t *testing.T) {
 func TestGetPRSnapshot(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name     string
+		name string
+		// headRepo is the head repository's full name. Empty makes the
+		// server send "repo": null, as GitHub does for a deleted fork.
 		headRepo string
 		wantFork bool
 	}{
 		{name: "same repository", headRepo: "o/r"},
 		{name: "fork", headRepo: "attacker/r", wantFork: true},
+		{name: "head repository omitted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			mux := http.NewServeMux()
 			mux.HandleFunc("/repos/o/r/pulls/7", func(w http.ResponseWriter, _ *http.Request) {
+				headRepo := "null"
+				if tc.headRepo != "" {
+					headRepo = fmt.Sprintf(`{"full_name": %q}`, tc.headRepo)
+				}
 				fmt.Fprintf(w, `{
 					"number": 7,
-					"head": {"sha": %q, "ref": "feature", "repo": {"full_name": %q}},
+					"head": {"sha": %q, "ref": "feature", "repo": %s},
 					"base": {"sha": %q, "ref": "main", "repo": {"full_name": "o/r"}}
-				}`, otherSHA, tc.headRepo, commitSHA)
+				}`, otherSHA, headRepo, commitSHA)
 			})
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
@@ -669,5 +742,20 @@ func TestGetPRSnapshot(t *testing.T) {
 				t.Errorf("BaseRef = %q", pr.BaseRef)
 			}
 		})
+	}
+}
+
+func TestGetPRAPIFailure(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	pr, err := newFakeClient(t, srv).GetPR(context.Background(), 7)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if pr != nil {
+		t.Errorf("a failed lookup returned a PR: %+v", pr)
 	}
 }

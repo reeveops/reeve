@@ -34,7 +34,7 @@ Base-SHA locking for break-glass CODEOWNERS is optional and **off by default**. 
 
 The `break_glass:` configuration is read from the base revision. The maintainer-approved base-revision direction for its CODEOWNERS source is available through `break_glass.codeowners_from_base: true`, but is not forced on every repository.
 
-In both modes, an actor granted CODEOWNERS ownership only by the PR's HEAD obtains no break-glass authority from that edit until merge. With the lock enabled, a PR changing both infrastructure and CODEOWNERS runs Reeve with the exact base SHA as the CODEOWNERS ref. Reviewers and operators authorized on the base can still approve, subject to the ordinary approval rules, and invoke Reeve on that PR.
+In both modes, an actor granted CODEOWNERS ownership only by the PR's HEAD obtains no break-glass authority from that edit until merge. With the lock enabled, a PR changing both infrastructure and CODEOWNERS runs Reeve with the exact base SHA as the CODEOWNERS ref. Operators authorized on the base can still invoke Reeve on that PR. The lock applies to break-glass authorization only. An approval counts toward the ordinary CODEOWNERS gate only when the approver owns the path on the default branch.
 
 With the lock disabled, CODEOWNERS is read from the latest commit of the default branch exactly as today. In either mode, `break_glass.reject_self_authorization` retains its existing independent behavior and default `false`: when enabled, it denies break-glass on a PR that touches any authorizing file before source evaluation. The authorizing-file set consistently covers `.reeve/*.yaml`, `.reeve/*.yml`, and all three recognized CODEOWNERS paths.
 

@@ -121,7 +121,12 @@ var (
 	ErrNotRegularFile = errors.New("path is not a regular file")
 	// ErrRevisionFileTooLarge: the file exceeds MaxRevisionFileBytes.
 	ErrRevisionFileTooLarge = errors.New("file is too large")
-	// ErrRevisionFileNotFound: the path does not exist at the revision.
+	// ErrRevisionNotFound: the server has no commit with that SHA in the
+	// target repository. Nothing was read, so this says nothing about any
+	// path. It is never ErrRevisionFileNotFound.
+	ErrRevisionNotFound = errors.New("revision not found in the target repository")
+	// ErrRevisionFileNotFound: the commit was read and the path does not
+	// exist in it.
 	ErrRevisionFileNotFound = errors.New("file not found at the revision")
 	// ErrIncompleteListing: the server truncated a directory listing, so
 	// the set of files is not known.

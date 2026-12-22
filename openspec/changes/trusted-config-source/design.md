@@ -15,7 +15,7 @@ The `break_glass:` block is trusted-owned, so its effective configuration always
 
 - `false` preserves existing behavior: reeve reads CODEOWNERS from the latest commit of the default branch. It never reads CODEOWNERS from PR HEAD, so a PR's CODEOWNERS edit already has no effect before merge.
 - `true` resolves that CODEOWNERS content from the exact trusted base SHA. This pins the file to the commit the PR is based on. The default branch can move during a run, and a PR can target a branch other than the default.
-- On a PR changing both infrastructure and CODEOWNERS, the HEAD CODEOWNERS edit is inert in both modes. The enabled lock uses the exact base SHA as the CODEOWNERS ref. Actors authorized on the base can still approve under the ordinary approval rules and invoke Reeve on that PR.
+- On a PR changing both infrastructure and CODEOWNERS, the HEAD CODEOWNERS edit is inert in both modes. The enabled lock uses the exact base SHA as the CODEOWNERS ref for break-glass authorization only. Actors authorized on the base can still invoke Reeve on that PR. The lock does not change who can approve. An approval counts toward the ordinary CODEOWNERS gate only when the approver owns the path on the default branch.
 - `break_glass.reject_self_authorization` remains an independent setting with default `false`. When set, a PR that modifies any authorizing file is denied break-glass before source evaluation, regardless of the CODEOWNERS revision setting.
 - The authorizing-file set is `.reeve/*.yaml`, `.reeve/*.yml`, `CODEOWNERS`, `.github/CODEOWNERS`, and `docs/CODEOWNERS` in every audit and denial path.
 - The `authorizing-config-modified` audit signal stays and names every touched path. Trusted config edits and CODEOWNERS edits are both inert for the run.

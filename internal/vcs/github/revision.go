@@ -57,8 +57,9 @@ var codeownersPaths = map[string]bool{
 //     (vcs.ErrRevisionFileTooLarge).
 //   - File content must hash to the object ID the commit's tree names
 //     (vcs.ErrRevisionMismatch).
-//   - A missing `.reeve` directory is vcs.ErrRevisionFileNotFound. There is
-//     no fallback to another revision.
+//   - A commit the server does not have is vcs.ErrRevisionNotFound.
+//   - A missing `.reeve` directory in a commit that was read is
+//     vcs.ErrRevisionFileNotFound. There is no fallback to another revision.
 //
 // Entries of `.reeve` that are not YAML files are ignored, as the on-disk
 // loader ignores them. Nothing outside `.reeve` is read.
@@ -115,8 +116,10 @@ func (c *Client) ReadConfigAt(ctx context.Context, repo, sha string) ([]vcs.Revi
 // `docs/CODEOWNERS`; any other spelling is vcs.ErrPathNotAllowed, checked
 // before any request is made.
 //
-// It applies the same protections as ReadConfigAt. A missing file is
-// vcs.ErrRevisionFileNotFound. The caller decides what a missing file means;
+// It applies the same protections as ReadConfigAt. A missing file in a
+// commit that was read is vcs.ErrRevisionFileNotFound. A commit the server
+// does not have is vcs.ErrRevisionNotFound, which proves nothing about the
+// file. The caller decides what a missing file means;
 // this method never reads another path or another revision in its place.
 func (c *Client) ReadCodeownersAt(ctx context.Context, repo, sha, path string) ([]byte, error) {
 	if !codeownersPaths[path] {
@@ -155,7 +158,9 @@ func (c *Client) revisionTree(ctx context.Context, repo, sha string) ([]*gh.Tree
 	commit, resp, err := c.gh.Git.GetCommit(ctx, c.owner, c.repo, sha)
 	if err != nil {
 		if isNotFound(resp) {
-			return nil, fmt.Errorf("commit %s: %w", sha, vcs.ErrRevisionFileNotFound)
+			// Not ErrRevisionFileNotFound: no tree was read, so no path
+			// is proven absent.
+			return nil, fmt.Errorf("commit %s: %w", sha, vcs.ErrRevisionNotFound)
 		}
 		return nil, fmt.Errorf("get commit %s: %w", sha, err)
 	}
