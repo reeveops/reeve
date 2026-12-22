@@ -297,9 +297,9 @@ guarantees (concurrent dispatch, timeouts, retry with backoff), and how
 to add a destination.
 
 > **Renamed key:** drift.yaml's list was originally called `sinks:`.
-> That spelling no longer loads — reeve errors with a pointer at
-> `reeve migrate-config`, which renames it to `channels:` in place
-> (or just rename the key by hand).
+> That spelling still loads and logs a warning. It stops loading in
+> reeve 2.0. `reeve migrate-config` renames it to `channels:` in place.
+> See [Retired keys](configuration.md#retired-keys).
 
 Every channel declares which events it wants via `on:`. The drift events are
 `drift_detected`, `drift_ongoing`, `drift_resolved`, `check_failed`, and

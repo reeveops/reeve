@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -36,15 +37,25 @@ slack:
     - environments: [prod]
 `
 
-func TestLegacySlackBlockRejectedWithHint(t *testing.T) {
+func TestLegacySlackBlockLoadsAsOneChannel(t *testing.T) {
 	root := writeReeve(t, map[string]string{
 		"shared.yaml":        sharedYAMLMin,
 		"pulumi.yaml":        engineYAMLMin,
 		"notifications.yaml": legacyNotifications,
 	})
-	_, err := Load(root)
-	if err == nil || !strings.Contains(err.Error(), "migrate-config") {
-		t.Fatalf("want conversion hint for slack: block, got %v", err)
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	chs := cfg.Notifications.Channels
+	if len(chs) != 1 || chs[0].Type != "slack" || chs[0].Channel != "#infra-deploys" {
+		t.Fatalf("channels: %+v", chs)
+	}
+	if got := strings.Join(chs[0].On, ","); got != "plan,applied,failed" {
+		t.Fatalf("on = %q, want the old events list", got)
 	}
 }
 
@@ -241,7 +252,7 @@ sinks:
 `,
 	})
 	_, err := Load(root)
-	if err == nil || !strings.Contains(err.Error(), "migrate-config") {
-		t.Fatalf("want conversion hint for sinks: key, got %v", err)
+	if !errors.Is(err, ErrRetiredKeyConflict) {
+		t.Fatalf("want ErrRetiredKeyConflict, got %v", err)
 	}
 }

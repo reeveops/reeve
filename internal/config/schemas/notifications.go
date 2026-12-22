@@ -3,9 +3,9 @@ package schemas
 // Notifications is .reeve/notifications.yaml: a generic `channels:` list
 // (type + settings + `on:` subscriptions).
 //
-// The original single `slack:` block is no longer loaded — the field exists
-// only so the loader can reject it with a pointer at `reeve migrate-config`,
-// which converts it to a channels: entry.
+// The original single `slack:` block still loads. The loader turns it into
+// one `channels:` entry before decoding, so Slack stays nil after a load.
+// `reeve migrate-config` writes the same entry to the file.
 type Notifications struct {
 	Header   `yaml:",inline"`
 	Slack    *SlackConfig  `yaml:"slack,omitempty"`
