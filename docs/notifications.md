@@ -355,7 +355,8 @@ Dash0). See [configuration.md](configuration.md#observabilityyaml).
 
 ## Converting from the original config
 
-The old `notifications.yaml` single `slack:` block and `drift.yaml` `sinks:` key no longer load.
+The old `notifications.yaml` single `slack:` block and `drift.yaml` `sinks:` key still load and log a warning.
+They stop loading in reeve 2.0. See [Retired keys](configuration.md#retired-keys).
 Preview the migration before writing it:
 
 ```bash

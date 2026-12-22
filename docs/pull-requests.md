@@ -294,6 +294,7 @@ Upgrading:
 
 - `allow_unpinned_comment_approvals` was replaced by `approval_binding`. The
   old key still loads: `true` means `standard` and `false` means `strict_sha`.
+  It logs a warning and stops loading in reeve 2.0.
   `reeve migrate-config` rewrites it. A rule that sets both keys fails to load.
 - Under `sha` and `strict_sha`, comment approvals that name a short SHA prefix
   do not count. Under `standard`, the default, they count as a plain approve,

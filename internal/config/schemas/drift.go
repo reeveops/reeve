@@ -12,7 +12,7 @@ type Drift struct {
 	Channels              []ChannelYAML       `yaml:"channels"`
 	// DeprecatedSinks is the original spelling of Channels. drift.yaml's
 	// `sinks:` key shipped in v0.2.0, so the loader keeps accepting it as a
-	// deprecated alias: it is mapped onto Channels at load time (with a
+	// deprecated alias: the loader moves it onto Channels (with a
 	// deprecation warning), and setting both keys is an error.
 	// `reeve migrate-config` rewrites `sinks:` to `channels:`.
 	DeprecatedSinks []ChannelYAML `yaml:"sinks,omitempty"`

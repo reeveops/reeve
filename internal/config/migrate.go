@@ -16,7 +16,7 @@ import (
 // do not change the schema version.
 type Migrator struct {
 	registry map[migrationKey]migrationFn
-	rewrites map[string]rewriteFn
+	rewrites map[string][]rewriteFn
 }
 
 type migrationKey struct {
@@ -32,11 +32,47 @@ type rewriteFn func(*yaml.Node) (bool, error)
 
 // NewMigrator returns a Migrator with the built-in migrations registered.
 func NewMigrator() *Migrator {
-	m := &Migrator{registry: map[migrationKey]migrationFn{}, rewrites: map[string]rewriteFn{}}
+	m := &Migrator{registry: map[migrationKey]migrationFn{}, rewrites: map[string][]rewriteFn{}}
 	m.registry[migrationKey{ConfigType: "notifications", From: 1}] = migrateLegacySlackToChannels
-	m.rewrites["drift"] = rewriteDriftSinksToChannels
-	m.rewrites["shared"] = rewriteUnpinnedToApprovalBinding
+	// The slack: rewrite also runs here, without a version bump, so a
+	// version 2 file that still has the block is converted too.
+	m.rewrites["notifications"] = []rewriteFn{rewriteSlackToChannels}
+	m.rewrites["drift"] = []rewriteFn{rewriteDriftSinksToChannels}
+	m.rewrites["shared"] = []rewriteFn{rewriteUnpinnedToApprovalBinding, rewriteDropApplyCommand}
 	return m
+}
+
+// rewriteSlackToChannels converts a `slack:` block at any file version. It
+// reports whether the file had the key.
+func rewriteSlackToChannels(root *yaml.Node) (bool, error) {
+	m := docMapping(root)
+	if m == nil {
+		return false, fmt.Errorf("notifications: expected a mapping document")
+	}
+	if mappingValue(m, "slack") == nil {
+		return false, nil
+	}
+	return true, migrateLegacySlackToChannels(root)
+}
+
+// rewriteDropApplyCommand deletes shared.yaml's removed apply.command key.
+// The key has no effect: apply runs the engine's own apply.
+func rewriteDropApplyCommand(root *yaml.Node) (bool, error) {
+	m := docMapping(root)
+	if m == nil {
+		return false, fmt.Errorf("shared: expected a mapping document")
+	}
+	apply := mappingValue(m, "apply")
+	if apply == nil || apply.Kind != yaml.MappingNode {
+		return false, nil
+	}
+	for i := 0; i+1 < len(apply.Content); i += 2 {
+		if apply.Content[i].Value == "command" {
+			apply.Content = append(apply.Content[:i], apply.Content[i+2:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // rewriteUnpinnedToApprovalBinding replaces shared.yaml's retired
@@ -110,9 +146,8 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 }
 
 // rewriteDriftSinksToChannels renames drift.yaml's retired `sinks:` key
-// (shipped in v0.2.0) to `channels:`. The loader hard-errors on `sinks:`
-// with a pointer at this command, so a file still using it must be
-// migrated (or hand-renamed) before it loads again. A file that already
+// (shipped in v0.2.0) to `channels:`. The loader still accepts `sinks:`
+// and warns. A file that already
 // uses `channels:` (or has neither key) is untouched; a file with both
 // keys is left for the loader to reject.
 func rewriteDriftSinksToChannels(root *yaml.Node) (bool, error) {
@@ -155,9 +190,8 @@ func rewriteDriftSinksToChannels(root *yaml.Node) (bool, error) {
 // All other keys (auth_token, trigger, icons, rules) carry over verbatim;
 // `events` is renamed to `on`. Value nodes are reused so comments and
 // styles survive. A file without a `slack:` block only gets its version
-// bumped. The loader hard-errors on the legacy `slack:` block with a
-// pointer at this command, so a file still using it must be migrated
-// before it loads again.
+// bumped. The loader calls this same function on the parsed tree, so a
+// loaded `slack:` block and a migrated file give the same channel.
 func migrateLegacySlackToChannels(root *yaml.Node) error {
 	m := docMapping(root)
 	if m == nil {
@@ -177,6 +211,11 @@ func migrateLegacySlackToChannels(root *yaml.Node) error {
 		return nil // nothing to rewrite; version bump only
 	}
 	slackVal := m.Content[slackIdx+1]
+	if isNullNode(slackVal) {
+		// An empty `slack:` declares no channel. Drop the key.
+		m.Content = append(m.Content[:slackIdx], m.Content[slackIdx+2:]...)
+		return nil
+	}
 	if slackVal.Kind != yaml.MappingNode {
 		return fmt.Errorf("notifications: slack: expected a mapping")
 	}
@@ -304,7 +343,7 @@ func (m *Migrator) migrateOne(dirRoot *os.Root, name, path string, dryRun bool) 
 		changed = true
 	}
 
-	if rw, ok := m.rewrites[configType]; ok {
+	for _, rw := range m.rewrites[configType] {
 		did, err := rw(&root)
 		if err != nil {
 			return err

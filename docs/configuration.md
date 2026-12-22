@@ -652,7 +652,7 @@ comment per commit SHA on GitHub. See
 
 ### Migration and lifecycle
 
-The old single `slack:` block is rejected; use `reeve migrate-config` to convert it with a backup.
+The old single `slack:` block still loads as one Slack channel and warns. See [Retired keys](#retired-keys).
 [Notifications](notifications.md) owns the channel catalog, message lifecycle, and delivery guarantees.
 
 ---
@@ -829,6 +829,38 @@ Catches:
   configured root)
 - Auth provider scope conflicts (see [auth.md](auth.md))
 - `env_passthrough` without `i_understand_this_is_dangerous: true`
+
+Lint also lists every [retired key](#retired-keys) it finds, with the
+replacement and the fix. These are warnings and do not fail lint.
+
+## Retired keys
+
+A config written for an older release keeps loading. An old key does what it
+did in the release that shipped it, and reeve logs one warning per key on
+every run. Old keys stop loading in reeve 2.0.
+
+| File | Old key | Change | Write this now | Until you update |
+| --- | --- | --- | --- | --- |
+| `shared.yaml` | `allow_unpinned_comment_approvals` | renamed | `approval_binding: standard` for `true`, `strict_sha` for `false` | works as before |
+| `drift.yaml` | `sinks` | renamed | `channels` | works as before |
+| `notifications.yaml` | `slack` block | restructured | a `type: slack` entry under `channels`, with `events` renamed to `on` | gives the same one Slack channel. More channels and other channel types need `channels` |
+| `shared.yaml` | `apply.command` | removed | delete the key | has no effect. reeve runs the engine's own apply |
+
+To see which old keys a config uses:
+
+```bash
+reeve lint
+```
+
+To rewrite them all:
+
+```bash
+reeve migrate-config --dry-run   # preview
+reeve migrate-config             # writes; keeps *.bak backups
+```
+
+A file that sets an old key and its replacement in the same place fails to
+load. Keep the new key and delete the old one.
 
 ## Migration
 
