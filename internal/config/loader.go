@@ -378,7 +378,7 @@ func (c *Config) validateApprovalBindings() error {
 	}
 	check := func(where string, r schemas.ApprovalRuleYAML) error {
 		if r.ApprovalBinding != "" && r.AllowUnpinnedCommentApprovals != nil {
-			return fmt.Errorf("shared.yaml: %s: %w; keep approval_binding and delete the old key (or run `reeve migrate-config`)", where, ErrApprovalBindingConflict)
+			return fmt.Errorf("shared.yaml: %s: %w; keep approval_binding and delete allow_unpinned_comment_approvals", where, ErrApprovalBindingConflict)
 		}
 		v := r.ApprovalBinding
 		if !approvals.ValidBinding(approvals.ApprovalBinding(v)) {
