@@ -39,7 +39,7 @@ The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_gla
 - **WHEN** the operator invokes `/reeve breakglass`
 - **THEN** Reeve uses the exact base SHA as the CODEOWNERS ref and the HEAD CODEOWNERS edit is inert until merge
 - **AND** the operator remains eligible to invoke Reeve without authority from the HEAD edit
-- **AND** reviewers authorized on the base remain eligible to approve under the ordinary approval rules
+- **AND** ordinary approvals still use CODEOWNERS from the latest commit of the default branch
 
 ### Requirement: Authorizing-file handling covers both config extensions
 

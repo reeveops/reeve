@@ -137,8 +137,10 @@ func newLintCmd() *cobra.Command {
 // at evaluation time). Same candidate paths as the VCS adapter's
 // FetchCodeowners.
 func lintCodeownersEmails(root string) {
-	// Scoped to the repo root: CODEOWNERS is read from the PR HEAD, where it
-	// could be a symlink out of the tree.
+	// Lint reads the local checkout, which in CI can be a PR's content, so
+	// CODEOWNERS could be a symlink out of the tree. Scope reads to the repo
+	// root. Authorization never uses this copy: it reads CODEOWNERS from the
+	// default branch.
 	repo, err := os.OpenRoot(root)
 	if err != nil {
 		return

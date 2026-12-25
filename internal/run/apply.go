@@ -476,9 +476,10 @@ func Apply(ctx context.Context, in ApplyInput) (out *ApplyOutput, retErr error) 
 
 	now := time.Now()
 
-	// Break-glass authorization. Head-resolved: the config and CODEOWNERS
-	// used here come from the PR HEAD (self-add is by design); the audit
-	// record flags same-PR modification of the authorizing files below.
+	// Break-glass authorization. The break_glass config comes from the PR
+	// HEAD (self-add is by design). CODEOWNERS comes from the default
+	// branch, so a CODEOWNERS edit in the PR grants nothing until merge.
+	// The audit record flags same-PR modification of either below.
 	// Fail-closed: unconfigured, unsupported-source, or unauthorized all
 	// stop the run here - before any lock, credential, or engine call.
 	var bgDecision *breakglass.Decision

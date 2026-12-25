@@ -161,16 +161,17 @@ and what failed.
 - **THEN** the command is refused, naming `write` and what the response
   carried
 
-### Requirement: The chain is read from the base commit
+### Requirement: The PR cannot change its own chain inputs
 
-`approvals.chain`, the `approvers` lists, and CODEOWNERS MUST be read from
-the PR's base commit, not from the PR HEAD.
+`approvals.chain` and the `approvers` lists MUST be read from the PR's base
+commit. CODEOWNERS MUST be read from the latest commit of the default branch.
+None of them may be read from the PR HEAD.
 
 #### Scenario: A PR adds its author's friend to CODEOWNERS
 
 - **GIVEN** a PR that adds `@mallory` to a CODEOWNERS rule for its stack
 - **WHEN** `@mallory` comments `/reeve apply`
-- **THEN** authorization uses the base commit's CODEOWNERS, without
+- **THEN** authorization uses the default branch's CODEOWNERS, without
   `@mallory`
 
 ### Requirement: Commands and comment approvals are authorized per stack

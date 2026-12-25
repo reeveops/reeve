@@ -85,14 +85,16 @@ The denial names the source, the stack, and what failed.
 
 ### Trusted inputs
 
-The chain must not be changeable by the PR it gates. `approvals.chain`, the
-`approvers` lists, and CODEOWNERS are read from the PR's base commit, not
+The chain must not be changeable by the PR it gates. `approvals.chain` and the
+`approvers` lists are read from the PR's base commit. CODEOWNERS is read from
+the latest commit of the default branch, as it is today. None of them is read
 from the PR HEAD. A PR that edits CODEOWNERS or `.reeve/shared.yaml` changes
 who is authorized only after it merges.
 
-This gate reads those three inputs from the base commit on its own, so it
-does not wait for the `trusted-config-source` change. When that change is
-implemented, the gate uses the same trusted revision it resolves.
+This gate reads the chain and the `approvers` lists from the base commit on
+its own, so it does not wait for the `trusted-config-source` change. When that change is
+implemented, the gate reads those two from the same trusted revision it
+resolves. CODEOWNERS keeps coming from the default branch.
 
 If the base commit has no `.reeve/shared.yaml` (first setup), the chain is
 `standard` and `reeve_config` names nobody.
