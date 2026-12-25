@@ -239,6 +239,7 @@ func writeGitHubWorkflow(repoRoot string, content []byte) (bool, error) {
 	} else if !os.IsNotExist(err) {
 		return false, err
 	}
+	// #nosec G306 -- a workflow file is committed repo content with no secrets; 0644 matches a normal checkout
 	if err := workflowRoot.WriteFile("reeve.yml", content, 0o644); err != nil {
 		return false, err
 	}
