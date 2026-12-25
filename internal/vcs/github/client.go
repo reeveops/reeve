@@ -119,19 +119,24 @@ func (c *Client) GetPR(ctx context.Context, number int) (*vcs.PR, error) {
 		return nil, err
 	}
 	out := &vcs.PR{
-		Number:   pr.GetNumber(),
-		HeadSHA:  pr.GetHead().GetSHA(),
-		BaseRef:  pr.GetBase().GetRef(),
+		Number:  pr.GetNumber(),
+		HeadSHA: pr.GetHead().GetSHA(),
+		BaseRef: pr.GetBase().GetRef(),
+		// One response carries head SHA, base SHA and both repositories, so
+		// they describe one snapshot of the PR.
+		BaseSHA:  pr.GetBase().GetSHA(),
+		BaseRepo: pr.GetBase().GetRepo().GetFullName(),
+		HeadRepo: pr.GetHead().GetRepo().GetFullName(),
 		Title:    pr.GetTitle(),
 		Author:   pr.GetUser().GetLogin(),
 		IsDraft:  pr.GetDraft(),
 		OpenedAt: pr.GetCreatedAt().Format("2006-01-02T15:04:05Z"),
 		URL:      pr.GetHTMLURL(),
 	}
-	// IsFork: head repo full name differs from base repo full name.
-	if pr.GetHead() != nil && pr.GetHead().GetRepo() != nil && pr.GetBase() != nil && pr.GetBase().GetRepo() != nil {
-		out.IsFork = pr.GetHead().GetRepo().GetFullName() != pr.GetBase().GetRepo().GetFullName()
-	}
+	// IsFork fails closed: the PR is a fork unless both repositories are
+	// known and equal. GitHub sends a null head repo after a fork is
+	// deleted, and that PR must still hit the fork gate.
+	out.IsFork = out.HeadRepo == "" || out.HeadRepo != out.BaseRepo
 	// RepoPrivate: the base repo's visibility gates the approvals safety
 	// default. GetPrivate() is false for public (and unset) repos, which is
 	// the fail-closed (stricter) direction.

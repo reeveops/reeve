@@ -4,13 +4,31 @@
 // across adapters and core.
 package vcs
 
+import "errors"
+
 // PR is the minimum normalized PR shape consumed across reeve.
 type PR struct {
 	Number  int
 	HeadSHA string
 	BaseRef string
-	Title   string
-	Author  string
+	// BaseSHA is the base branch's commit at the moment the PR metadata was
+	// fetched. It comes from the same response as HeadSHA and IsFork, so the
+	// three describe one snapshot. Trusted configuration is read at this
+	// commit. A consumer must never replace it with BaseRef resolved later:
+	// a branch name moves, a commit SHA does not.
+	BaseSHA string
+	// BaseRepo is the target repository ("owner/name"). Trusted files are
+	// read from it, also for a fork PR.
+	BaseRepo string
+	// HeadRepo is the repository the head commit lives in ("owner/name").
+	// It differs from BaseRepo for a fork PR. It is empty when GitHub
+	// omits the head repository, for example after a fork is deleted, so
+	// callers must not assume it is set.
+	HeadRepo string
+	Title    string
+	Author   string
+	// IsFork reports that the head commit is not known to live in BaseRepo.
+	// It is true when HeadRepo is empty, which is the fail-closed choice.
 	IsFork  bool
 	IsDraft bool
 	// RepoPrivate reports whether the base repository is private. It gates
@@ -73,3 +91,46 @@ type ChecksGreenOpts struct {
 	// denial: nothing observed is not passing evidence.
 	AllowZeroChecks bool
 }
+
+// RevisionFile is one file read at an exact commit.
+type RevisionFile struct {
+	// Path is repository-relative with forward slashes.
+	Path string
+	Data []byte
+}
+
+// MaxRevisionFileBytes caps one file read at an exact revision. Config and
+// CODEOWNERS files are small. A larger file is refused, not truncated.
+const MaxRevisionFileBytes = 1 << 20
+
+// Exact-revision reads fail closed. Each refusal has its own error so a
+// caller, and a test, can tell them apart with errors.Is.
+var (
+	// ErrNotExactRevision: the revision is not a full commit SHA. A branch
+	// name or a short SHA can move or be ambiguous.
+	ErrNotExactRevision = errors.New("revision is not a full commit SHA")
+	// ErrWrongRepository: the read named a repository other than the one
+	// the client is bound to. A fork PR must not route a trusted read to
+	// the fork.
+	ErrWrongRepository = errors.New("read is not for the target repository")
+	// ErrRevisionMismatch: the server answered for a different commit, or
+	// the file content does not match the object the commit's tree names.
+	ErrRevisionMismatch = errors.New("content does not match the requested revision")
+	// ErrPathNotAllowed: the path is outside what the capability can read.
+	ErrPathNotAllowed = errors.New("path is not allowed for this read")
+	// ErrNotRegularFile: the path is a symlink, a submodule, or a
+	// directory. It is never followed.
+	ErrNotRegularFile = errors.New("path is not a regular file")
+	// ErrRevisionFileTooLarge: the file exceeds MaxRevisionFileBytes.
+	ErrRevisionFileTooLarge = errors.New("file is too large")
+	// ErrRevisionNotFound: the server has no commit with that SHA in the
+	// target repository. Nothing was read, so this says nothing about any
+	// path. It is never ErrRevisionFileNotFound.
+	ErrRevisionNotFound = errors.New("revision not found in the target repository")
+	// ErrRevisionFileNotFound: the commit was read and the path does not
+	// exist in it.
+	ErrRevisionFileNotFound = errors.New("file not found at the revision")
+	// ErrIncompleteListing: the server truncated a directory listing, so
+	// the set of files is not known.
+	ErrIncompleteListing = errors.New("directory listing is incomplete")
+)

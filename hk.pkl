@@ -35,7 +35,7 @@ local security = new Mapping<String, Step> {
     //   G703 - path traversal via taint. Same rationale.
     //   G704 - SSRF via taint on GitHub OIDC endpoint. That URL IS the
     //          supported federation API; the env var comes from GH Actions.
-    check = "gosec -quiet -fmt=text -exclude=G104,G115,G204,G304,G703,G704 -exclude-dir=openspec -exclude-dir=docs -exclude-dir=examples ./..."
+    check = "gosec -quiet -fmt=text -exclude=G104,G115,G204,G304,G703,G704 -exclude-dir=openspec -exclude-dir=docs -exclude-dir=examples -exclude-dir=.local ./..."
     exclusive = true
   }
 }

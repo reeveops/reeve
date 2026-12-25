@@ -379,9 +379,10 @@ command fails closed with a polite error.
 `authorized:` is a union of sources — `internal_list` (logins and
 `org/team` slugs), `codeowners`, `anyone`; `vcs_bypass` and
 `groups:` (`group:<provider>:<name>`) are parsed but rejected as
-not-yet-supported/phase-2. Authorization is resolved against the PR HEAD
-(self-add is by design; the audit flags same-PR modification of
-`.reeve/*.yaml` or CODEOWNERS).
+not-yet-supported/phase-2. The `break_glass:` config is read from the PR
+HEAD (self-add is by design). CODEOWNERS is read from the default branch, so a
+CODEOWNERS edit in the PR grants nothing until merge. The audit flags same-PR
+modification of `.reeve/*.yaml` or CODEOWNERS.
 
 `reject_self_authorization: true` (default `false`) locks that down: a PR
 that modifies its own authorizing files (`.reeve/*.yaml`/`.yml` or a

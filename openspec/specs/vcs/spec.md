@@ -106,3 +106,7 @@ capability flags, never hard-coded in core.
 
 `PR.IsFork` must be populated by every adapter. Downstream gates (apply,
 credentialed runs) consume this.
+
+An adapter MUST report a PR as a fork unless it knows the head repository and
+it is the target repository. GitHub omits the head repository after a fork is
+deleted, so a PR from a deleted fork is still a fork PR.

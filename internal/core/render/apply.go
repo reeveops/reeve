@@ -231,7 +231,7 @@ func renderBreakGlassNote(n BreakGlassNote) string {
 	}
 	b.WriteString("\n")
 	if n.ConfigModifiedInPR {
-		b.WriteString(">\n> ⚠️ **The break-glass config or CODEOWNERS was modified in this same PR.** Authorization is head-resolved by design — verify the change was legitimate.\n")
+		b.WriteString(">\n> ⚠️ **The break-glass config or CODEOWNERS was modified in this same PR.** The config is read from this PR. CODEOWNERS is read from the default branch, so a CODEOWNERS edit here grants nothing until merge. Verify the change was legitimate.\n")
 	}
 	b.WriteString(">\n> **Justification:**\n")
 	for _, line := range strings.Split(strings.TrimSpace(clampJustification(n.Justification)), "\n") {

@@ -13,18 +13,16 @@ A separate exact-revision capability permits only GitHub's recognized CODEOWNERS
 
 The `break_glass:` block is trusted-owned, so its effective configuration always reads the base revision. CODEOWNERS revision selection is independent and explicitly opt-in through `break_glass.codeowners_from_base` (default `false`):
 
-- `false` preserves existing behavior: the break-glass `codeowners` source resolves CODEOWNERS from PR HEAD.
-- `true` resolves that CODEOWNERS content from the exact trusted base SHA. A PR's CODEOWNERS additions take effect for break-glass only after merge.
-- On a PR changing both infrastructure and CODEOWNERS, the enabled lock makes the HEAD CODEOWNERS edit inert for the run and uses the base branch as the CODEOWNERS ref. Actors authorized on the base can still approve under the ordinary approval rules and invoke Reeve on that PR.
+- `false` preserves existing behavior: reeve reads CODEOWNERS from the latest commit of the default branch. It never reads CODEOWNERS from PR HEAD, so a PR's CODEOWNERS edit already has no effect before merge.
+- `true` resolves that CODEOWNERS content from the exact trusted base SHA. This pins the file to the commit the PR is based on. The default branch can move during a run, and a PR can target a branch other than the default.
+- On a PR changing both infrastructure and CODEOWNERS, the HEAD CODEOWNERS edit is inert in both modes. The enabled lock uses the exact base SHA as the CODEOWNERS ref for break-glass authorization only. Actors authorized on the base can still invoke Reeve on that PR. The lock does not change who can approve. An approval counts toward the ordinary CODEOWNERS gate only when the approver owns the path on the default branch.
 - `break_glass.reject_self_authorization` remains an independent setting with default `false`. When set, a PR that modifies any authorizing file is denied break-glass before source evaluation, regardless of the CODEOWNERS revision setting.
 - The authorizing-file set is `.reeve/*.yaml`, `.reeve/*.yml`, `CODEOWNERS`, `.github/CODEOWNERS`, and `docs/CODEOWNERS` in every audit and denial path.
-- The `authorizing-config-modified` audit signal stays and names every touched path. Trusted config edits are inert; CODEOWNERS edits are inert only when `codeowners_from_base` is enabled.
+- The `authorizing-config-modified` audit signal stays and names every touched path. Trusted config edits and CODEOWNERS edits are both inert for the run.
 
-`reeve lint` MUST warn when the break-glass `codeowners` source is enabled and `codeowners_from_base` is false, because a PR can then grant itself break-glass by editing CODEOWNERS. The warning names the setting that closes the gap and does not fail lint.
+No lint warning is needed for the default. A PR cannot grant itself break-glass by editing CODEOWNERS in either mode.
 
-The availability tradeoff belongs to repositories that opt in. The default does not remove the existing emergency-responder path through head-resolved CODEOWNERS.
-
-Ordinary approvals intentionally remain HEAD-resolved, including their CODEOWNERS integration. This optional hardening is scoped to emergency override authorization and does not change existing review ownership or routing in the same PR. Ordinary non-author, freshness, dismissal, and required-approval rules remain unchanged.
+Ordinary approvals keep reading CODEOWNERS from the latest commit of the default branch. This optional pin is scoped to emergency override authorization and does not change existing review ownership or routing. Ordinary non-author, freshness, dismissal, and required-approval rules remain unchanged.
 
 ## Two parsed configurations
 

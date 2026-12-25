@@ -4,21 +4,22 @@
 
 ### Head-resolved; self-add flagged, not forbidden (with opt-in lockdown)
 
-**Reason**: The single head-resolved rule is replaced by trusted-resolution of the `break_glass:` block plus an independent, optional CODEOWNERS revision lock.
+**Reason**: The single head-resolved rule is replaced by trusted-resolution of the `break_glass:` block plus an independent, optional CODEOWNERS revision lock. The removed text also said CODEOWNERS is read from PR HEAD. That was wrong: reeve reads it from the latest commit of the default branch.
 
-**Migration**: Existing head-resolved CODEOWNERS behavior remains the default. Set `break_glass.codeowners_from_base: true` in trusted configuration to make PR CODEOWNERS edits inert for break-glass until merge. `break_glass.reject_self_authorization` keeps its existing independent behavior.
+**Migration**: Reading CODEOWNERS from the latest commit of the default branch remains the default. Set `break_glass.codeowners_from_base: true` in trusted configuration to pin it to the exact base SHA of the PR. `break_glass.reject_self_authorization` keeps its existing independent behavior.
 
 ## ADDED Requirements
 
 ### Requirement: Break-glass CODEOWNERS base locking is optional and off by default
 
-The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_glass.codeowners_from_base` MUST default to `false`: false preserves HEAD-resolved CODEOWNERS, while true resolves the break-glass `codeowners` source from the exact trusted base SHA. When true, PR CODEOWNERS edits MUST be inert until merge.
+The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_glass.codeowners_from_base` MUST default to `false`. When `false`, reeve keeps reading CODEOWNERS from the latest commit of the default branch. When `true`, reeve resolves the break-glass `codeowners` source from the exact trusted base SHA. In both modes, PR CODEOWNERS edits MUST be inert until merge.
 
-#### Scenario: Default preserves head-resolved CODEOWNERS
+#### Scenario: Default reads CODEOWNERS from the default branch
 
 - **GIVEN** `break_glass.codeowners_from_base` is omitted or false
 - **WHEN** the break-glass `codeowners` source evaluates a PR
-- **THEN** it resolves CODEOWNERS from PR HEAD exactly as before
+- **THEN** it resolves CODEOWNERS from the latest commit of the default branch exactly as before
+- **AND** a CODEOWNERS edit in the PR's HEAD grants nothing
 - **AND** the audit still records any authorizing-file modification
 
 #### Scenario: A PR grants itself a CODEOWNERS path with locking enabled
@@ -36,22 +37,9 @@ The `break_glass:` block MUST resolve from `trusted_config_revision`. `break_gla
 - **AND** a PR changes both infrastructure and CODEOWNERS
 - **AND** the operator is authorized by the base revision
 - **WHEN** the operator invokes `/reeve breakglass`
-- **THEN** Reeve uses the base branch as the CODEOWNERS ref and the HEAD CODEOWNERS edit is inert until merge
+- **THEN** Reeve uses the exact base SHA as the CODEOWNERS ref and the HEAD CODEOWNERS edit is inert until merge
 - **AND** the operator remains eligible to invoke Reeve without authority from the HEAD edit
-- **AND** reviewers authorized on the base remain eligible to approve under the ordinary approval rules
-
-### Requirement: Lint warns when break-glass CODEOWNERS is head-resolved
-
-`reeve lint` MUST warn, without failing, when the break-glass `codeowners` source is enabled and `break_glass.codeowners_from_base` is false.
-
-#### Scenario: Lint warns when the CODEOWNERS source is head-resolved
-
-- **GIVEN** the break-glass `codeowners` source is enabled
-- **AND** `break_glass.codeowners_from_base` is omitted or false
-- **WHEN** an operator runs `reeve lint`
-- **THEN** lint prints a warning that a PR can grant itself break-glass by editing CODEOWNERS
-- **AND** the warning names `break_glass.codeowners_from_base: true` as the fix
-- **AND** lint does not fail on this warning
+- **AND** ordinary approvals still use CODEOWNERS from the latest commit of the default branch
 
 ### Requirement: Authorizing-file handling covers both config extensions
 
@@ -71,15 +59,15 @@ The authorizing-file set MUST include `.reeve/*.yaml`, `.reeve/*.yml`, `CODEOWNE
 - **WHEN** a break-glass apply runs on that PR with base locking either enabled or disabled
 - **THEN** the audit record flags `authorizing-config-modified` with the touched paths
 - **AND** trusted configuration edits are inert for the current run
-- **AND** CODEOWNERS edits are inert only when `break_glass.codeowners_from_base` is true
+- **AND** CODEOWNERS edits are inert for the current run
 
-### Requirement: Ordinary approvals intentionally remain HEAD-resolved
+### Requirement: Ordinary approvals keep reading CODEOWNERS from the default branch
 
-Ordinary approval CODEOWNERS integration MUST continue resolving from PR HEAD, regardless of `break_glass.codeowners_from_base`. The optional lock is scoped to emergency authorization so existing review ownership and routing remain stable. Non-author, freshness, dismissal, and required-approval rules MUST remain unchanged.
+Ordinary approval CODEOWNERS integration MUST continue resolving from the latest commit of the default branch, regardless of `break_glass.codeowners_from_base`. The optional lock is scoped to emergency authorization so existing review ownership and routing remain stable. Non-author, freshness, dismissal, and required-approval rules MUST remain unchanged.
 
 #### Scenario: Base locking for break-glass does not move ordinary approvals
 
 - **GIVEN** `break_glass.codeowners_from_base: true`
 - **WHEN** ordinary approvals resolve CODEOWNERS for the same PR
-- **THEN** ordinary approvals use PR HEAD
+- **THEN** ordinary approvals use the latest commit of the default branch
 - **AND** only the break-glass `codeowners` source uses the trusted base SHA

@@ -21,7 +21,8 @@ var ErrNotConfigured = errors.New(
 	"break-glass is not configured for this repository: add a `break_glass:` block with `authorized:` sources to .reeve/shared.yaml to enable emergency applies")
 
 // Config is the resolved break_glass block from shared.yaml (as of the PR
-// HEAD - authorization is head-resolved by design).
+// HEAD by design). CODEOWNERS is separate: it is read from the default
+// branch, never from the PR HEAD.
 type Config struct {
 	// Configured is true only when a break_glass block was present.
 	Configured bool

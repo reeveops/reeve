@@ -108,7 +108,7 @@ description = "Go vulnerability scanner (Go standard library + dependencies)"
 # carry `#nosec <rule> -- <reason>`. The point is not the existing findings,
 # it is that a NEW exec site, config-derived path, or outbound sink cannot be
 # added without someone writing down why it is safe.
-run = "gosec -quiet -fmt=text -exclude=G104,G115 -exclude-dir=openspec -exclude-dir=docs -exclude-dir=examples ./..."
+run = "gosec -quiet -fmt=text -exclude=G104,G115 -exclude-dir=openspec -exclude-dir=docs -exclude-dir=examples -exclude-dir=.local ./..."
 description = "Static security analyzer for Go (gosec)"
 
 [tasks.check]
