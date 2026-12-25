@@ -706,7 +706,7 @@ func TestGetPRSnapshot(t *testing.T) {
 	}{
 		{name: "same repository", headRepo: "o/r"},
 		{name: "fork", headRepo: "attacker/r", wantFork: true},
-		{name: "head repository omitted"},
+		{name: "head repository omitted", wantFork: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

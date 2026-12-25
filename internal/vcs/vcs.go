@@ -27,8 +27,10 @@ type PR struct {
 	HeadRepo string
 	Title    string
 	Author   string
-	IsFork   bool
-	IsDraft  bool
+	// IsFork reports that the head commit is not known to live in BaseRepo.
+	// It is true when HeadRepo is empty, which is the fail-closed choice.
+	IsFork  bool
+	IsDraft bool
 	// RepoPrivate reports whether the base repository is private. It gates
 	// the approvals safety default: on a public repo any GitHub user can
 	// submit an approving review, so unlisted reviews are not counted

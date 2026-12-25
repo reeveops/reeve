@@ -21,6 +21,12 @@ Fork PRs MUST NOT route trusted-file reads to the fork repository.
 - **THEN** trusted config reads use `owner/repo` at that exact BaseSHA
 - **AND** HEAD-owned bytes remain associated with the snapshotted head repository and HeadSHA
 
+#### Scenario: The fork was deleted
+
+- **WHEN** GitHub returns PR metadata with no head repository
+- **THEN** the PR is reported as a fork
+- **AND** apply is denied unless `apply.allow_fork_prs` is true
+
 ### Requirement: Checked-out HEAD matches the PR snapshot
 
 The checked-out commit MUST equal the snapshotted HeadSHA before any HEAD-owned bytes are parsed.
